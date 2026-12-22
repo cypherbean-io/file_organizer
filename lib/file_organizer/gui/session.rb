@@ -43,6 +43,7 @@ module FileOrganizer
         @detections = {}
         @checksums = {}
         @hashing = {}
+        @leaving = Hash.new(0)
         @recent_folders = RecentFolders.new
       end
 
@@ -223,6 +224,11 @@ module FileOrganizer
       # content as +info+ without being that file under another name. Goes by
       # remembered checksums: a file that has changed since it was read, or
       # that never was, is not known to be a copy of anything.
+      #
+      # A file that is leaving does not stay. Asked inside +taking_away+, two
+      # requests cannot each rely on the file the other one moves: either this
+      # one sees that the other file is leaving, or it looks for it only once
+      # it has left.
       def copy_stays?(info, ids)
         digest = @lock.synchronize { recall(info.content_key) }
         return false unless digest && ids.is_a?(Array)
@@ -231,8 +237,21 @@ module FileOrganizer
           other = find(id)
           next false if other.nil? || other.path == info.path || (info.inode && info.inode == other.inode)
 
-          @lock.synchronize { recall(other.content_key) } == digest
+          next false if @lock.synchronize { @leaving.key?(other.path) }
+
+          @lock.synchronize { recall(FileInfo.new(other.path).content_key) } == digest
+        rescue SystemCallError
+          false
         end
+      end
+
+      # Runs the block, which is about to move or delete +info+, and counts the
+      # file as leaving until that is done.
+      def taking_away(info)
+        @lock.synchronize { @leaving[info.path] += 1 }
+        yield
+      ensure
+        @lock.synchronize { @leaving.delete(info.path) if (@leaving[info.path] -= 1).zero? }
       end
 
       # Tells long-running work (a checksum of a huge file) to give up: the

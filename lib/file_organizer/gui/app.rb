@@ -289,26 +289,32 @@ module FileOrganizer
       # the last one, and nobody has agreed to moving that.
       def transfer(request, operation)
         with_file(request) do |info, generation|
-          next no_copy_stays if request.json.key?("copies") && !@session.copy_stays?(info, request.json["copies"])
+          next transfer_file(request, operation, info, generation) if operation == :copy
 
-          destination = request.string("destination").to_s
-          next failure("A destination folder is required.") if destination.empty?
-
-          overwrite = request.json["overwrite"] == true
-          if overwrite && request.string("confirm") != "yes"
-            next failure("Overwriting needs the word 'yes' as confirmation.")
-          end
-
-          result = Operations.transfer(info.path, destination, operation,
-                                       overwrite: overwrite, dry_run: @session.dry_run?,
-                                       create_folders: agreed_folders(request, info.path, destination))
-          # A file that was there already is no error, but it went nowhere.
-          transferred = result.ok? && !result.target.nil?
-          @session.remember_folder(File.dirname(result.target)) if transferred
-          report(result, generation, "transferred" => transferred,
-                                     "folders" => (result.folders || []).map { |folder| Console.safe(folder) },
-                                     "recentFolders" => recent_folders)
+          @session.taking_away(info) { transfer_file(request, operation, info, generation) }
         end
+      end
+
+      def transfer_file(request, operation, info, generation)
+        return no_copy_stays if request.json.key?("copies") && !@session.copy_stays?(info, request.json["copies"])
+
+        destination = request.string("destination").to_s
+        return failure("A destination folder is required.") if destination.empty?
+
+        overwrite = request.json["overwrite"] == true
+        if overwrite && request.string("confirm") != "yes"
+          return failure("Overwriting needs the word 'yes' as confirmation.")
+        end
+
+        result = Operations.transfer(info.path, destination, operation,
+                                     overwrite: overwrite, dry_run: @session.dry_run?,
+                                     create_folders: agreed_folders(request, info.path, destination))
+        # A file that was there already is no error, but it went nowhere.
+        transferred = result.ok? && !result.target.nil?
+        @session.remember_folder(File.dirname(result.target)) if transferred
+        report(result, generation, "transferred" => transferred,
+                                   "folders" => (result.folders || []).map { |folder| Console.safe(folder) },
+                                   "recentFolders" => recent_folders)
       end
 
       # The missing folders the request agrees to have created. The page agrees
@@ -328,7 +334,8 @@ module FileOrganizer
         with_file(request) do |info, generation|
           next failure("Deleting needs the word 'yes' as confirmation.") unless request.string("confirm") == "yes"
 
-          report(Operations.delete(info.path, dry_run: @session.dry_run?), generation)
+          result = @session.taking_away(info) { Operations.delete(info.path, dry_run: @session.dry_run?) }
+          report(result, generation)
         end
       end
 

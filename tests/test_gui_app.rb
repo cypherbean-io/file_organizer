@@ -1643,6 +1643,33 @@ class TestGuiAppDuplicates < Minitest::Test
     refute_path_exists path("new")
   end
 
+  # A large file on its way to another disk is still in the folder for a while.
+  def test_a_copy_that_is_leaving_itself_does_not_stay
+    two_copies
+    session.taking_away(session.find(id("b.txt"))) do
+      assert_equal "alone", move_leaving([id("b.txt")])["status"]
+    end
+
+    assert_equal "ok", move_leaving([id("b.txt")])["status"]
+  end
+
+  # As from two tabs. Both may be refused, but never may both be moved.
+  def test_two_copies_moved_at_once_do_not_rely_on_each_other
+    two_copies
+    left = Array.new(40) do
+      [%w[a.txt b.txt], %w[b.txt a.txt]].map do |name, stays|
+        body = { "id" => id(name), "destination" => path("out"), "copies" => [id(stays)] }
+        Thread.new { post("/api/move", body) }
+      end.each(&:join)
+      names = %w[a.txt b.txt].select { |name| File.exist?(path(name)) }
+      (%w[a.txt b.txt] - names).each { |name| File.rename(path("out/#{name}"), path(name)) }
+      check("a.txt", "b.txt")
+      names.size
+    end
+
+    refute_includes left, 0
+  end
+
   # What is in the folder now outlives what was checked in an earlier one.
   def test_what_the_groups_rest_on_is_not_the_first_to_be_forgotten
     %w[a.txt b.txt].each { |name| write(name, "same\n") }

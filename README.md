@@ -172,15 +172,15 @@ created/modified/accessed times, hidden/executable/symlink status.
   the shortest name. In the list of duplicates, the key and the button that
   select every file leave that one out. When a file was selected while another
   copy was not, the program looks for that other copy right before it moves
-  the file: should it be gone or changed by then, the file is not moved and
-  the batch ends. The page also unselects such files on every reload and every
-  search, and says which. Selecting every copy by hand remains possible. All
-  of this goes by the size and the dates of the files, as does everything
-  remembered about their content; a program that writes to a file without
-  either changing goes unnoticed until the next search. Every search reads the
-  files anew, unless it goes on from one that was stopped. Links, empty files
-  and further names of the same file (hard links) are left out, as removing
-  them would free nothing.
+  the file: should it be gone, changed or on its way elsewhere itself by then,
+  the file is not moved and the batch ends. The page also unselects such files
+  on every reload and every search, and says which. Selecting every copy by
+  hand remains possible. All of this goes by the size and the dates of the
+  files, as does everything remembered about their content; a program that
+  writes to a file without either changing goes unnoticed until the next
+  search. Every search reads the files anew, unless it goes on from one that
+  was stopped. Links, empty files and further names of the same file (hard
+  links) are left out, as removing them would free nothing.
 - **Renames cannot clobber.** The new name is staked out with `link(2)`,
   which fails if the name is taken, before the old one is dropped — so a
   file that appears between the check and the rename is not destroyed. A
