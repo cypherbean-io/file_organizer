@@ -11,6 +11,9 @@ module FileOrganizer
   # operation, or nil when the file no longer exists at any path we track
   # (deleted, or moved away). With +dry_run+ nothing is written and the
   # unchanged path always comes back.
+  #
+  # +recent+ is the RecentFolders a copy or move offers to pick from, and adds
+  # its own destination to.
   module Actions
     module_function
 
@@ -37,12 +40,12 @@ module FileOrganizer
       finish(Operations.delete(path, dry_run: dry_run))
     end
 
-    def copy(path, dry_run: false)
-      transfer(path, :copy, dry_run: dry_run)
+    def copy(path, dry_run: false, recent: RecentFolders.new)
+      transfer(path, :copy, dry_run: dry_run, recent: recent)
     end
 
-    def move(path, dry_run: false)
-      transfer(path, :move, dry_run: dry_run)
+    def move(path, dry_run: false, recent: RecentFolders.new)
+      transfer(path, :move, dry_run: dry_run, recent: recent)
     end
 
     # Kept for callers that validate a name before asking for anything else.
@@ -50,27 +53,58 @@ module FileOrganizer
       Operations.valid_filename?(name)
     end
 
-    def transfer(path, operation, dry_run: false)
-      input = Console.ask("Destination directory (blank to cancel):")
+    def transfer(path, operation, dry_run: false, recent: RecentFolders.new)
+      input = ask_destination(recent.list(except: File.dirname(path)))
       return path if input.nil? || input.empty?
 
       check = Operations.check_transfer(path, input)
-      return finish(check) unless check.ready? || check.conflict?
+      return finish(check) unless check.ready? || check.conflict? || check.missing?
       return path unless confirm_transfer(path, check, operation)
 
-      finish(Operations.transfer(path, input, operation, overwrite: check.conflict?, dry_run: dry_run))
+      result = Operations.transfer(path, input, operation, overwrite: check.conflict?,
+                                                           create_folders: check.folders || [], dry_run: dry_run)
+      recent.add(File.dirname(result.target)) if result.ok? && result.target
+      finish(result)
     end
 
-    # A transfer onto a free name takes a y/N; replacing a file that is
-    # already there is irreversible and takes the whole word "yes".
+    # Only a number exactly as it is shown picks from the list. Anything else
+    # is a path — "2026" is a perfectly good name for a folder — and what was
+    # picked is named in full by the confirmation that follows.
+    def ask_destination(folders)
+      return Console.ask("Destination directory (blank to cancel):") if folders.empty?
+
+      Console.say("  Recent destinations:")
+      folders.each.with_index(1) { |folder, number| Console.say("    #{number}  #{Console.safe(folder)}") }
+      input = Console.ask("Destination directory, or a number from the list (blank to cancel):")
+      choice = (1..folders.size).find { |number| number.to_s == input }
+      choice ? folders[choice - 1] : input
+    end
+
+    # A transfer onto a free name takes a y/N, and so does one into a folder
+    # that has to be created; replacing a file that is already there is
+    # irreversible and takes the whole word "yes".
     def confirm_transfer(path, check, operation)
       name = Console.safe(File.basename(path))
-      if check.conflict?
+      if check.missing?
+        confirm_new_folders(check, "#{operation} #{name} there")
+      elsif check.conflict?
         Console.confirm_exactly_yes?("#{Console.safe(check.message)}. Overwrite it?")
       else
         destination = Console.safe(File.dirname(check.target))
         Console.confirm?("#{operation.capitalize} #{name} to #{destination}?")
       end
+    end
+
+    # Names every folder that would be created, so that a mistyped path is
+    # seen for what it is before it becomes a tree of folders.
+    def confirm_new_folders(check, purpose)
+      report(check)
+      folders = check.folders.map { |folder| Console.safe(folder) }
+      return Console.confirm?("Create #{folders.first} and #{purpose}?") if folders.one?
+
+      Console.say("  New folders:")
+      folders.each { |folder| Console.say("    #{folder}") }
+      Console.confirm?("Create them and #{purpose}?")
     end
 
     def finish(result)

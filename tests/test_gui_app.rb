@@ -562,6 +562,45 @@ class TestGuiAppWrites < Minitest::Test
     assert_equal "payload\n", File.read(File.join(destination, "report.txt"))
   end
 
+  def test_missing_folders_are_created_only_when_each_was_agreed_to
+    write("report.txt", "payload\n")
+    destination = path("new/2026")
+    body = { "id" => id("report.txt"), "destination" => destination }
+
+    [nil, false, true, "true", 1, "yes", destination, [], [destination], [path("new")], { path("new") => true }].each do |create|
+      result = json(post("/api/move", create.nil? ? body : body.merge("createFolders" => create)))
+      assert_equal "missing", result["status"], create.inspect
+      assert_equal "Does not exist: #{destination}", result["message"]
+      assert_equal [path("new"), destination], result["folders"]
+      refute_path_exists path("new")
+    end
+
+    result = json(post("/api/move", body.merge("createFolders" => [path("new"), destination])))
+    assert_equal "ok", result["status"], result["message"]
+    assert_equal "payload\n", File.read(File.join(destination, "report.txt"))
+  end
+
+  def test_the_names_of_missing_folders_are_sanitized
+    write("report.txt")
+    result = json(post("/api/copy", { "id" => id("report.txt"), "destination" => path("a\u202Eb") }))
+
+    assert_equal ["#{@dir}/a\\u{202E}b"], result["folders"]
+
+    agreed = json(post("/api/copy", { "id" => id("report.txt"), "destination" => path("a\u202Eb"),
+                                      "createFolders" => result["folders"] }))
+    assert_equal "ok", agreed["status"], agreed["message"]
+    assert_path_exists path("a\u202Eb/report.txt")
+  end
+
+  def test_a_short_destination_is_inside_the_folder_being_reviewed
+    write("report.txt", "payload\n")
+    result = json(post("/api/copy", { "id" => id("report.txt"), "destination" => "Taxes",
+                                      "createFolders" => [path("Taxes")] }))
+
+    assert_equal "ok", result["status"], result["message"]
+    assert_equal "payload\n", File.read(path("Taxes/report.txt"))
+  end
+
   def test_a_transfer_needs_a_destination
     write("report.txt")
     %w[/api/copy /api/move].each do |route|
@@ -623,6 +662,14 @@ class TestGuiAppReadOnly < Minitest::Test
   end
 
   # The refusal does not depend on the id naming a real file.
+  def test_creates_no_folder
+    %w[/api/copy /api/move].each do |route|
+      body = { "id" => id("notes.txt"), "destination" => path("new"), "createFolders" => [path("new")] }
+      assert_equal 403, post(route, body).status, route
+    end
+    refute_path_exists path("new")
+  end
+
   def test_refuses_mutating_routes_before_looking_up_the_file
     Gui::App::MUTATING_ROUTES.each do |route|
       assert_equal 403, post(route, { "id" => id("no-such-file") }).status, route
@@ -692,6 +739,16 @@ class TestGuiAppDryRun < Minitest::Test
     assert_empty Dir.children(@destination)
   end
 
+  def test_a_new_folder_is_reported_and_not_created
+    result = json(post("/api/move", { "id" => id("report.txt"), "destination" => path("new"),
+                                      "createFolders" => [path("new")] }))
+
+    assert_equal "ok", result["status"]
+    assert_includes result["message"], "[dry run] would create #{path('new')} and move"
+    refute_path_exists path("new")
+    assert_path_exists @source
+  end
+
   def test_delete_is_reported_and_not_done
     result = json(post("/api/delete", { "id" => id("report.txt"), "confirm" => "yes" }))
 
@@ -712,7 +769,8 @@ class TestGuiAppDryRun < Minitest::Test
   def test_requests_are_still_validated
     assert_equal "error", json(post("/api/rename", { "id" => id("report.txt"), "name" => "../x" }))["status"]
     assert_equal "error", json(post("/api/delete", { "id" => id("report.txt") }))["status"]
-    assert_equal "error", json(post("/api/copy", { "id" => id("report.txt"), "destination" => path("missing") }))["status"]
+    assert_equal "missing", json(post("/api/copy", { "id" => id("report.txt"), "destination" => path("missing") }))["status"]
+    refute_path_exists path("missing")
     assert_path_exists @source
   end
 
@@ -1151,8 +1209,24 @@ class TestGuiAppSession < Minitest::Test
     assert_equal "general", data["mode"]
     assert_equal VERSION, data["version"]
     assert_equal "/", data["separator"]
-    assert_equal [{ "name" => "evil\\x1B[2J", "path" => "#{@dir}/evil\\x1B[2J" },
-                  { "name" => "sub", "path" => path("sub") }], data["subdirectories"]
+    assert_equal true, data["exactPath"]
+    # "evil\\x1B[2J", as it would be shown, is the name of another folder.
+    assert_equal [{ "name" => "sub", "path" => path("sub") }], data["subdirectories"]
+  end
+
+  # The page can only send back what it was shown. Invalid bytes are shown as
+  # "?", so such a folder would come back as the name of a look-alike — which
+  # the program would then offer to create.
+  def test_folders_whose_path_cannot_be_shown_as_it_is_are_not_offered
+    odd = path("caf\xE9".b)
+    FileUtils.mkdir_p(File.join(odd, "sub", "deeper"))
+    assert_equal [], json(get("/api/session"))["subdirectories"]
+
+    build_app(directory: File.join(odd, "sub"))
+    data = json(get("/api/session"))
+    assert_equal false, data["exactPath"]
+    assert_nil data["parent"]
+    assert_equal [], data["subdirectories"]
   end
 
   def test_session_payload_reports_read_only
@@ -1200,5 +1274,63 @@ class TestGuiAppSession < Minitest::Test
 
     refute_includes err, "\e"
     assert_includes err, "a\\x1B]0;PWNED\\x07.txt"
+  end
+end
+
+class TestGuiAppRecentFolders < Minitest::Test
+  include GuiAppTest
+
+  def recent
+    json(get("/api/session"))["recentFolders"]
+  end
+
+  def copy_to(destination, extra = {})
+    json(post("/api/copy", { "id" => id("report.txt"), "destination" => destination }.merge(extra)))
+  end
+
+  def setup
+    super
+    write("report.txt", "payload\n")
+    @first = mkdir("first")
+    @second = mkdir("second")
+  end
+
+  def test_none_are_offered_before_one_was_used
+    assert_equal [], recent
+  end
+
+  def test_folders_used_are_in_the_answer_and_in_the_session_latest_first
+    copy_to(@first)
+    result = copy_to(@second)
+
+    assert_equal [@second, @first], result["recentFolders"]
+    assert_equal [@second, @first], recent
+  end
+
+  def test_a_folder_nothing_went_to_is_not_offered
+    write("first/report.txt", "taken\n")
+    assert_equal "conflict", copy_to(@first)["status"]
+    assert_equal "missing", copy_to(path("new"))["status"]
+    assert_equal "ok", copy_to(@dir)["status"]
+
+    assert_equal [], recent
+  end
+
+  def test_they_outlast_a_change_of_folder_except_for_the_one_opened
+    copy_to(@first)
+    copy_to(@second)
+    post("/api/folder", { "path" => @first })
+
+    assert_equal [@second], recent
+  end
+
+  # The page sends a path back as it was shown, so one that had to be escaped
+  # would come back as the name of another folder.
+  def test_a_folder_whose_name_cannot_be_shown_as_it_is_is_not_offered
+    odd = mkdir("evil\e[2J")
+    post("/api/copy", { "id" => id("report.txt"), "destination" => odd })
+    assert_path_exists File.join(odd, "report.txt")
+
+    assert_equal [], recent
   end
 end

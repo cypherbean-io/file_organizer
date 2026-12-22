@@ -59,12 +59,18 @@ folders from the page.
 | `o` | Open with the system default application | typed `yes` if the extension disagrees with the content |
 | `v` | Preview in the terminal (text-based files) | — |
 | `r` | Rename (same directory) | `y/N`, defaulting to no |
-| `c` | Copy to another directory | `y/N`; typed `yes` to overwrite |
-| `m` | Move to another directory | `y/N`; typed `yes` to overwrite |
+| `c` | Copy to another directory, creating it if needed | `y/N`; typed `yes` to overwrite |
+| `m` | Move to another directory, creating it if needed | `y/N`; typed `yes` to overwrite |
 | `d` | Delete | typed `yes` |
 | `h` | Show SHA-256 checksum | — |
 | `n` / Enter | Next file | — |
 | `q` | Quit | — |
+
+A destination that is not a full path (`/…`, `~/…`, or `C:\…` on Windows) is
+taken from the directory being reviewed: `Taxes` is a folder inside it,
+wherever the program was started from. The last six destinations are offered again until the program
+stops: by number in the terminal, as buttons in the page. They are kept in
+memory only, and a picked one is confirmed like any other.
 
 Each key is matched in full: `d` and `delete` both delete, but a word that
 merely starts with an action letter (`done`, `move it later`) is rejected as
@@ -146,12 +152,20 @@ created/modified/accessed times, hidden/executable/symlink status.
   file that appears between the check and the rename is not destroyed. A
   case-only rename on a case-insensitive filesystem is recognized as a
   rename rather than reported as a collision.
+- **Folders are only created when agreed to.** A destination that does not
+  exist is reported first, and every folder that would have to be created for
+  it is named in the `y/N` question, so a mistyped path does not become a tree
+  of folders. The answer covers those folders and no others: if more of them
+  are missing by then — a disk was unmounted, say — nothing is created. If the copy or move then fails or is interrupted, the folders
+  created for it are removed again — with `rmdir(2)`, which only ever removes
+  an empty one.
 - **A failed rename or move is undone.** If the old name cannot be dropped —
   in a folder you may not remove files from, say — the new one is taken
   back, so the file is not left with two names. If even that fails, or if a
   move to another disk has made its copy but cannot remove the original, the
   message says that both are there. Such a move writes the copy through to
-  the disk before the original is removed, so a power cut cannot take both.
+  the disk — and any folder created for it — before the original is removed,
+  so a power cut cannot take both.
 - **Details are read again before they are relied on.** The terminal
   interface looks at a file afresh when it comes up and before every action,
   so one that was replaced meanwhile — by a symbolic link, say — is treated
@@ -159,8 +173,9 @@ created/modified/accessed times, hidden/executable/symlink status.
 - **System and home directories take an explicit `yes`** before their
   contents are offered up for renaming or deletion — under any drive letter
   on Windows, and however the name is capitalized.
-- **Subdirectories are never touched** — only regular files and symlinks in
-  the directory itself are listed.
+- **Existing subdirectories are never touched** — only regular files and
+  symlinks in the directory itself are listed. Nothing in a subdirectory
+  changes unless you name it as the destination of a copy or move.
 
 ## Security design
 
@@ -182,7 +197,8 @@ created/modified/accessed times, hidden/executable/symlink status.
   escapes.
 - **Path traversal protection** — new names for renames must be a single
   path component (no `/`, `\`, `..`, or control characters); destination
-  directories are expanded and validated before use.
+  directories are expanded and validated before use, and a new folder has to
+  have a name that would be allowed for a file.
 - **Executables and launchers are never opened** — the open action is
   disabled for executable content, for files with the executable bit set,
   and for extensions the desktop treats as "run this" (`.desktop`, `.lnk`,
@@ -192,7 +208,10 @@ created/modified/accessed times, hidden/executable/symlink status.
   extension disagrees with its content takes an explicit `yes`, because the
   system picks the application from the extension.
 - **Symlinks are never followed.** They are inspected with `lstat`, clearly
-  labeled, and deleting one removes only the link. Every read is made with
+  labeled, and deleting one removes only the link. The one link that is
+  followed is one you name yourself as (part of) a destination folder; one that
+  leads nowhere is refused, and so is one that turns up where a new folder was
+  to go. Every read is made with
   `O_NOFOLLOW`, and every write is either an `O_NOFOLLOW` open or a
   `rename(2)` — so a link cannot redirect a read or a write to a file
   outside the directory in play.
@@ -252,7 +271,8 @@ of rules:
   escape sequences into the terminal.
 - **The same confirmations** — deleting, overwriting, opening a file whose
   extension disagrees with its content, and switching to a system or home
-  folder each require typing `yes`, exactly as in the terminal. The server
+  folder each require typing `yes`, exactly as in the terminal, and creating
+  a folder takes a second click in a dialog that starts on Cancel. The server
   checks it too: a request without it is refused, whatever the page does.
 - **The same modes** — `--read-only` and `--dry-run` work with `--gui`. In
   read-only mode the server refuses every request that would rename, copy,
@@ -283,6 +303,7 @@ lib/file_organizer/file_info.rb        Filesystem metadata
 lib/file_organizer/directory.rb        Listing and validating directories
 lib/file_organizer/viewer.rb           Open / preview
 lib/file_organizer/operations.rb       Validated rename / copy / move / delete
+lib/file_organizer/recent_folders.rb   The last copy and move destinations
 lib/file_organizer/actions.rb          The prompts and confirmations around them
 lib/file_organizer/metadata/binary.rb        Bounds-checked binary readers
 lib/file_organizer/metadata/exif_parser.rb   Pure-Ruby TIFF/EXIF parser

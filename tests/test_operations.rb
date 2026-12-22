@@ -276,7 +276,7 @@ class TestOperationsTransfer < Minitest::Test
   def test_missing_destination
     result = Operations.check_transfer(@source, path("no/such/dir"))
 
-    assert result.error?
+    assert result.missing?
     assert_equal @source, result.path
     assert result.message.start_with?("Does not exist"), result.message
     refute_path_exists path("no")
@@ -642,6 +642,32 @@ class TestOperationsTransfer < Minitest::Test
     refute_path_exists @source
   end
 
+  # A new folder is itself a name in its parent, and as easily lost.
+  def test_new_folders_are_on_disk_before_the_source_is_removed
+    flushed = []
+    look = lambda do |file|
+      assert_path_exists @source
+      flushed << file.path if file.stat.directory?
+    end
+    agreed = [path("dest/2026"), path("dest/2026/Holiday")]
+    result = across_filesystems do
+      on_fsync(look) { Operations.move(@source, agreed.last, create_folders: agreed) }
+    end
+
+    assert result.ok?, result.message
+    assert_equal [@destination, path("dest/2026"), path("dest/2026/Holiday")], flushed
+    refute_path_exists @source
+  end
+
+  def test_a_new_folder_that_cannot_be_flushed_is_dropped_and_the_source_kept
+    broken = ->(file) { raise Errno::EIO if file.stat.directory? }
+    result = on_fsync(broken) { Operations.move(@source, path("dest/2026"), create_folders: [path("dest/2026")]) }
+
+    assert result.error?, result.inspect
+    assert_empty Dir.children(@destination)
+    assert_equal "payload\n", File.read(@source)
+  end
+
   def test_a_copy_that_cannot_be_flushed_is_dropped_and_the_source_kept
     broken = ->(file) { raise Errno::EIO if file.stat.file? }
     result = across_filesystems { on_fsync(broken) { Operations.move(@source, @destination) } }
@@ -875,5 +901,260 @@ class TestOperationsResult < Minitest::Test
     assert_equal "/b/a", result.target
     assert_equal true, result.exists
     assert_nil result.message
+  end
+end
+
+# Creating the destination folder of a copy or move: refused until asked for,
+# and undone when the copy or move does not work out.
+class TestOperationsNewFolder < Minitest::Test
+  include OrganizerTest
+  include UnlinkRefusal
+
+  def setup
+    super
+    @source = write("src/report.txt", "payload\n")
+    @new = path("new")
+    @nested = path("new/2026/Holiday")
+    @levels = [@new, path("new/2026"), @nested]
+  end
+
+  # Everything +folder+ takes, as a caller agrees to it.
+  def every_level(folder)
+    { create_folders: Operations.missing_folders(folder) }
+  end
+
+  def test_a_missing_folder_is_reported_with_every_folder_it_takes
+    check = Operations.check_transfer(@source, @nested)
+
+    assert check.missing?, check.inspect
+    assert_equal @levels, check.folders
+    assert_equal "Does not exist: #{@nested}", check.message
+    refute_path_exists @new
+  end
+
+  def test_nothing_is_created_unless_asked_for
+    %i[copy move].each do |operation|
+      [{}, { overwrite: true }, { dry_run: true }].each do |options|
+        result = Operations.transfer(@source, @new, operation, **options)
+        assert result.missing?, "#{operation} #{options}"
+        assert_equal @source, result.path
+      end
+    end
+    refute_path_exists @new
+    assert_equal "payload\n", File.read(@source)
+  end
+
+  def test_creates_one_folder_when_asked_to
+    result = Operations.copy(@source, @new, create_folders: [@new])
+
+    assert result.ok?, result.message
+    assert_equal "payload\n", File.read(path("new/report.txt"))
+    assert_path_exists @source
+  end
+
+  def test_creates_every_level_that_is_missing
+    result = Operations.move(@source, @nested, create_folders: @levels)
+
+    assert result.ok?, result.message
+    assert_equal "payload\n", File.read(File.join(@nested, "report.txt"))
+    refute_path_exists @source
+  end
+
+  # A disk unmounted while the question was open must not have its whole tree
+  # built anew under the empty mount point.
+  def test_a_folder_nobody_agreed_to_is_not_created
+    [[@nested], [path("new/2026"), @nested], [@new], [], [path("other")]].each do |agreed|
+      result = Operations.move(@source, @nested, create_folders: agreed)
+      assert result.missing?, agreed.inspect
+      assert_equal @levels, result.folders
+    end
+    refute_path_exists @new
+    assert_path_exists @source
+  end
+
+  def test_a_folder_agreed_to_that_exists_by_now_is_no_obstacle
+    mkdir("new")
+    assert Operations.move(@source, @nested, create_folders: @levels).ok?
+  end
+
+  def test_an_absurdly_deep_or_long_destination_is_refused_without_listing_it
+    deep = path((["d"] * (Operations::NEW_FOLDERS_MAX + 1)).join("/"))
+    long = path((["d"] * 20_000).join("/"))
+    [deep, long].each do |folder|
+      result = Operations.copy(@source, folder)
+      assert result.error?, result.inspect
+      assert_nil result.folders
+      assert_operator result.message.bytesize, :<, 300
+    end
+    assert_equal ["src"], Dir.children(@dir)
+  end
+
+  # Regression: naming the folder in a message with a character its encoding
+  # does not have raised, and ended the program.
+  def test_an_invalid_name_in_another_encoding_is_an_error_not_an_exception
+    name = "\xE9\\x".dup.force_encoding(Encoding::ISO_8859_1)
+    result = Operations.copy(@source, name)
+
+    assert result.error?, result.inspect
+    assert_includes result.message.b, "Invalid folder name".b
+  end
+
+  def test_agreeing_to_a_new_folder_changes_nothing_for_one_that_exists
+    existing = write("dest/report.txt", "original\n")
+    result = Operations.copy(@source, path("dest"), create_folders: [path("dest")])
+
+    assert result.conflict?, result.inspect
+    assert_equal "original\n", File.read(existing)
+  end
+
+  def test_a_dry_run_says_which_folder_it_would_create_and_creates_none
+    result = Operations.move(@source, @nested, create_folders: @levels, dry_run: true)
+
+    assert result.ok?, result.message
+    assert_equal "[dry run] would create #{@nested} and move report.txt to #{@nested}/report.txt.", result.message
+    refute_path_exists @new
+    assert_path_exists @source
+  end
+
+  def test_a_folder_inside_a_file_is_refused
+    file = write("plain.txt")
+    result = Operations.copy(@source, "#{file}/sub", create_folders: ["#{file}/sub"])
+
+    assert result.error?, result.inspect
+    assert_equal "Not a directory: #{file}", result.message
+  end
+
+  def test_a_folder_inside_one_that_is_not_writable_is_refused
+    parent = mkdir("locked")
+    result = File.stub(:writable?, ->(name) { name != parent }) do
+      Operations.copy(@source, path("locked/sub/deeper"), **every_level(path("locked/sub/deeper")))
+    end
+
+    assert result.error?, result.inspect
+    assert_equal "Directory is not writable: #{parent}", result.message
+    assert_empty Dir.children(parent)
+  end
+
+  def test_folder_names_follow_the_rules_for_new_file_names
+    ["bell\a", "esc\e[31m", "back\\slash", "csi\u009B31m", "x" * 256].each do |name|
+      [name, "fine/#{name}", "#{name}/fine"].each do |folder|
+        result = Operations.copy(@source, path(folder), **every_level(path(folder)))
+        assert result.error?, folder.inspect
+        assert_includes result.message, "Invalid folder name"
+      end
+    end
+    assert_equal ["src"], Dir.children(@dir)
+  end
+
+  # Creating a folder where a link points would put it somewhere nobody named.
+  def test_a_dangling_symlink_on_the_way_is_refused
+    File.symlink(path("elsewhere"), path("link"))
+
+    [path("link"), path("link/sub")].each do |folder|
+      result = Operations.copy(@source, folder, create_folders: [folder])
+      assert result.error?, folder
+      assert_includes result.message, "symbolic link"
+    end
+    refute_path_exists path("elsewhere")
+  end
+
+  def test_a_failed_copy_takes_the_new_folders_away_again
+    result = IO.stub(:copy_stream, ->(*) { raise Errno::ENOSPC }) do
+      Operations.copy(@source, @nested, create_folders: @levels)
+    end
+
+    assert result.error?
+    assert_includes result.message, "Copy failed"
+    refute_path_exists @new
+    assert_equal "payload\n", File.read(@source)
+  end
+
+  def test_an_interrupted_copy_takes_the_new_folders_away_again
+    assert_raises(Interrupt) do
+      IO.stub(:copy_stream, ->(*) { raise Interrupt }) do
+        Operations.copy(@source, @nested, create_folders: @levels)
+      end
+    end
+    refute_path_exists @new
+  end
+
+  def test_folders_made_before_one_that_fails_are_taken_away_again
+    mkdir_call = Dir.method(:mkdir)
+    failing = ->(name, *rest) { name == @nested ? raise(Errno::ENOSPC, name) : mkdir_call.call(name, *rest) }
+    result = Dir.stub(:mkdir, failing) { Operations.copy(@source, @nested, create_folders: @levels) }
+
+    assert result.error?, result.inspect
+    refute_path_exists @new
+  end
+
+  def test_a_new_folder_that_something_else_was_put_in_is_kept
+    busy = lambda do |*|
+      File.binwrite(path("new/other.txt"), "someone else's\n")
+      raise Errno::ENOSPC
+    end
+    result = IO.stub(:copy_stream, busy) { Operations.copy(@source, @nested, create_folders: @levels) }
+
+    assert result.error?
+    assert_equal ["other.txt"], Dir.children(@new)
+    assert_equal "someone else's\n", File.read(path("new/other.txt"))
+  end
+
+  def test_a_folder_that_appears_meanwhile_is_used_and_never_removed
+    mkdir_call = Dir.method(:mkdir)
+    raced = lambda do |name, *rest|
+      mkdir_call.call(name, *rest)
+      raise Errno::EEXIST, name
+    end
+    failed = Dir.stub(:mkdir, raced) do
+      IO.stub(:copy_stream, ->(*) { raise Errno::ENOSPC }) { Operations.copy(@source, @new, create_folders: [@new]) }
+    end
+    assert failed.error?
+    assert File.directory?(@new), "it is not ours to remove"
+
+    Dir.rmdir(@new)
+    result = Dir.stub(:mkdir, raced) { Operations.copy(@source, @new, create_folders: [@new]) }
+    assert result.ok?, result.message
+  end
+
+  def test_a_symlink_that_appears_in_place_of_the_new_folder_is_refused
+    outside = mkdir("outside")
+    raced = lambda do |name, *|
+      File.symlink(outside, name)
+      raise Errno::EEXIST, name
+    end
+    result = Dir.stub(:mkdir, raced) { Operations.move(@source, @new, create_folders: [@new]) }
+
+    assert result.error?, result.inspect
+    assert_empty Dir.children(outside)
+    assert_path_exists @source
+  end
+
+  # A file that arrives in the new folder first is not replaced: nobody was
+  # asked about it.
+  def test_a_file_that_appears_in_the_new_folder_is_not_replaced
+    mkdir_call = Dir.method(:mkdir)
+    raced = lambda do |name, *rest|
+      mkdir_call.call(name, *rest)
+      File.binwrite(File.join(name, "report.txt"), "arrived meanwhile\n")
+    end
+    result = Dir.stub(:mkdir, raced) { Operations.move(@source, @new, create_folders: [@new]) }
+
+    assert result.error?, result.inspect
+    assert_equal "arrived meanwhile\n", File.read(path("new/report.txt"))
+    assert_equal "payload\n", File.read(@source)
+  end
+
+  def test_a_short_destination_is_inside_the_folder_of_the_file
+    result = Operations.copy(@source, "Taxes/2026", **every_level(path("src/Taxes/2026")))
+
+    assert result.ok?, result.message
+    assert_equal "payload\n", File.read(path("src/Taxes/2026/report.txt"))
+  end
+
+  def test_a_finished_transfer_says_where_the_file_went
+    target = path("new/report.txt")
+    assert_equal target, Operations.copy(@source, @new, create_folders: [@new]).target
+    assert_nil Operations.copy(@source, File.dirname(@source)).target, "nothing to do"
+    assert_equal path("src/dest/report.txt"), Operations.move(@source, "dest", create_folders: [path("src/dest")]).target
   end
 end

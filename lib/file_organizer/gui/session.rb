@@ -36,6 +36,7 @@ module FileOrganizer
         @detections = {}
         @checksums = {}
         @hashing = {}
+        @recent_folders = RecentFolders.new
       end
 
       # Read-only refuses every action that changes a file or hands it to
@@ -134,6 +135,16 @@ module FileOrganizer
         current = directory
         parent = File.dirname(current)
         parent == current ? nil : parent
+      end
+
+      # Remembers +folder+ as one a file was copied or moved to.
+      def remember_folder(folder)
+        @recent_folders.add(folder)
+      end
+
+      # The folders files last went to, latest first, without the current one.
+      def recent_folders
+        @recent_folders.list(except: directory)
       end
 
       # SHA-256 of a regular file, as [:ok, hex]. A checksum is remembered

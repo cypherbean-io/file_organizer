@@ -147,12 +147,16 @@ module FileOrganizer
       end
 
       def session_payload
+        directory = @session.directory
+        parent = @session.parent
         subdirectories, more = @session.subdirectories
         Response.json({
-                        "directory" => Console.safe(@session.directory),
-                        "parent" => @session.parent && Console.safe(@session.parent),
-                        "subdirectories" => subdirectories.map { |name| directory_entry(name) },
+                        "directory" => Console.safe(directory),
+                        "exactPath" => shown_exactly?(directory),
+                        "parent" => (Console.safe(parent) if parent && shown_exactly?(parent)),
+                        "subdirectories" => subdirectories.filter_map { |name| directory_entry(directory, name) },
                         "moreSubdirectories" => more,
+                        "recentFolders" => recent_folders,
                         "mode" => @session.mode.to_s,
                         "readOnly" => @session.read_only?,
                         "dryRun" => @session.dry_run?,
@@ -161,8 +165,22 @@ module FileOrganizer
                       })
       end
 
-      def directory_entry(name)
-        { "name" => Console.safe(name), "path" => Console.safe(File.join(@session.directory, name)) }
+      def directory_entry(directory, name)
+        path = File.join(directory, name)
+        { "name" => Console.safe(name), "path" => Console.safe(path) } if shown_exactly?(path)
+      end
+
+      def recent_folders
+        folders = @session.recent_folders.select { |folder| shown_exactly?(folder) }
+        folders.map { |folder| Console.safe(folder) }
+      end
+
+      # Whether the page can be given +path+ to pick from. It sends a pick back
+      # as it was shown, so a path that has to be altered to be shown is left
+      # out: it would come back as that of another folder, which may well
+      # exist, or which the program would offer to create.
+      def shown_exactly?(path)
+        Console.safe(path).b == path.b
       end
 
       def files_payload
@@ -235,7 +253,8 @@ module FileOrganizer
 
       # Replacing a file that is already there cannot be undone, so — as in
       # the terminal — it takes the word "yes", checked here and not only in
-      # the page.
+      # the page. Folders that are not there are only created for a request
+      # that names them; until then the answer says which they are.
       def transfer(request, operation)
         with_file(request) do |info, generation|
           destination = request.string("destination").to_s
@@ -246,9 +265,24 @@ module FileOrganizer
             next failure("Overwriting needs the word 'yes' as confirmation.")
           end
 
-          report(Operations.transfer(info.path, destination, operation,
-                                     overwrite: overwrite, dry_run: @session.dry_run?), generation)
+          result = Operations.transfer(info.path, destination, operation,
+                                       overwrite: overwrite, dry_run: @session.dry_run?,
+                                       create_folders: agreed_folders(request, info.path, destination))
+          @session.remember_folder(File.dirname(result.target)) if result.ok? && result.target
+          report(result, generation, "folders" => (result.folders || []).map { |folder| Console.safe(folder) },
+                                     "recentFolders" => recent_folders)
         end
+      end
+
+      # The missing folders the request agrees to have created. The page agrees
+      # by sending back the list it was given, so what it names is compared with
+      # what is missing now, in the form it was shown; it is never used as a path.
+      def agreed_folders(request, path, destination)
+        agreed = request.json["createFolders"]
+        return [] unless agreed.is_a?(Array)
+
+        missing = Operations.check_transfer(path, destination).folders || []
+        missing.select { |folder| agreed.include?(Console.safe(folder)) }
       end
 
       # The typed confirmation is enforced here, not only in the page: nothing
@@ -343,12 +377,12 @@ module FileOrganizer
                       status: 409)
       end
 
-      def report(result, generation)
+      def report(result, generation, extra = {})
         Response.json({
                         "status" => result.status.to_s,
                         "message" => Console.safe(result.message),
                         "id" => result.path && @session.id_for(File.basename(result.path), generation)
-                      })
+                      }.merge(extra))
       end
 
       def success(message)

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "helper"
+require "minitest/mock"
 
 class TestActionsRename < Minitest::Test
   include OrganizerTest
@@ -208,6 +209,163 @@ class TestActionsTransfer < Minitest::Test
 
     assert_equal @source, answering(@source) { Actions.copy(@source) }
     assert_includes output, "Not a directory"
+  end
+end
+
+class TestActionsNewFolder < Minitest::Test
+  include OrganizerTest
+
+  def setup
+    super
+    @source = write("src/report.txt", "payload\n")
+  end
+
+  def test_a_missing_folder_is_created_once_agreed_to
+    assert_nil answering(path("new"), "y") { Actions.move(@source) }
+
+    assert_equal "payload\n", File.read(path("new/report.txt"))
+    assert_includes output, "Create #{path('new')} and move report.txt there? [y/N]"
+  end
+
+  def test_every_folder_to_be_created_is_named_first
+    assert_equal @source, answering(path("new/2026/Holiday"), "y") { Actions.copy(@source) }
+
+    asked = output[/.*\[y\/N\]/m]
+    [path("new"), path("new/2026"), path("new/2026/Holiday")].each do |folder|
+      assert_match(/^    #{Regexp.escape(folder)}$/, asked)
+    end
+    assert_path_exists path("new/2026/Holiday/report.txt")
+  end
+
+  def test_anything_but_yes_creates_nothing
+    ["", "n", "maybe", nil].each do |answer|
+      assert_equal @source, answering(path("new"), *answer) { Actions.move(@source) }
+    end
+    refute_path_exists path("new")
+    assert_path_exists @source
+  end
+
+  def test_only_the_folders_that_were_named_are_created
+    mkdir("disk")
+    unmount = ->(prompt) { Dir.rmdir(path("disk")) && prompt.include?("Create") }
+    result = Console.stub(:confirm?, unmount) { answering(path("disk/2026")) { Actions.move(@source) } }
+
+    assert_equal @source, result
+    assert_path_exists @source
+    refute_path_exists path("disk")
+  end
+
+  def test_a_dry_run_creates_nothing
+    assert_equal @source, answering(path("new"), "y") { Actions.move(@source, dry_run: true) }
+
+    assert_includes output, "[dry run] would create #{path('new')} and move"
+    refute_path_exists path("new")
+  end
+
+  def test_the_prompt_names_the_folder_a_short_destination_stands_for
+    assert_equal @source, answering("Taxes", "") { Actions.copy(@source) }
+
+    assert_includes output, "Create #{path('src/Taxes')} and copy"
+  end
+
+  # A format character is allowed in a name, but not to act on the terminal.
+  def test_new_folder_names_are_shown_escaped
+    answering(path("a\u202Eb/c"), "") { Actions.copy(@source) }
+
+    refute_includes output, "\u202E"
+    assert_includes output, "a\\u{202E}b/c"
+  end
+end
+
+class TestActionsRecentFolders < Minitest::Test
+  include OrganizerTest
+
+  def setup
+    super
+    @source = write("src/report.txt", "payload\n")
+    @first = mkdir("first")
+    @second = mkdir("second")
+    @recent = RecentFolders.new
+    [@first, @second].each { |folder| @recent.add(folder) }
+  end
+
+  def copy(*answers, **options)
+    answering(*answers) { Actions.copy(@source, recent: @recent, **options) }
+  end
+
+  def test_recent_folders_are_listed_with_a_number_each
+    copy("")
+
+    assert_match(/^    1  #{Regexp.escape(@second)}$/, output)
+    assert_match(/^    2  #{Regexp.escape(@first)}$/, output)
+  end
+
+  def test_nothing_is_listed_before_a_folder_was_used
+    @recent = RecentFolders.new
+    copy("")
+
+    refute_includes output, "Recent destinations"
+    refute_includes output, "number"
+  end
+
+  def test_a_number_from_the_list_stands_for_that_folder
+    copy("2", "y")
+
+    assert_includes output, "Copy report.txt to #{@first}? [y/N]"
+    assert_path_exists File.join(@first, "report.txt")
+  end
+
+  def test_a_picked_folder_still_has_to_be_confirmed
+    copy("1", "")
+
+    assert_empty Dir.children(@second)
+  end
+
+  # Only exactly what is shown is a number from the list; "2026" is a
+  # perfectly good name for a folder, and so is "1" when spelled "./1".
+  def test_anything_that_is_not_in_the_list_is_a_folder_name
+    ["0", "3", "2026", "01", "1.", "./1"].each do |name|
+      copy(name, "")
+      assert_includes output, "Create #{File.expand_path(name, path('src'))} and copy", name
+    end
+  end
+
+  def test_a_folder_is_remembered_once_something_went_there
+    copy(path("third"), "y")
+    assert_equal [path("third"), @second, @first], @recent.list
+  end
+
+  def test_a_folder_nothing_went_to_is_not_remembered
+    third = mkdir("third")
+    copy(third, "")
+    copy(File.dirname(@source))
+    write("third/report.txt", "taken\n")
+    copy(third, "no")
+
+    assert_equal [@second, @first], @recent.list
+  end
+
+  def test_the_folder_being_reviewed_is_not_offered
+    @recent.add(File.dirname(@source))
+    copy("")
+
+    refute_includes output, File.dirname(@source)
+  end
+
+  def test_a_dry_run_offers_a_folder_that_is_really_there_again
+    third = mkdir("third")
+    copy(third, "y", dry_run: true)
+    copy(path("imagined"), "y", dry_run: true)
+
+    assert_equal [third, @second, @first], @recent.list
+  end
+
+  def test_recent_folders_are_shown_escaped
+    @recent.add(mkdir("evil\e[2J"))
+    copy("")
+
+    refute_includes output, "\e"
+    assert_includes output, "evil\\x1B[2J"
   end
 end
 
