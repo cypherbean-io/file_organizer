@@ -174,12 +174,14 @@ module FileOrganizer
       target = File.join(destination_dir, File.basename(path))
       return ready(path, target, exists: false, folders: folders) if folders.any?
 
+      # Before asking whether it is the same file, which follows a link: one
+      # that leads back to the source is not a copy of it.
+      error = target_error(target)
+      return failure(path, error) if error
+
       if File.identical?(path, target)
         return success(path, "Source and destination are the same file — nothing to do.")
       end
-
-      error = target_error(target)
-      return failure(path, error) if error
 
       exists = present?(target)
       return conflict(path, "#{File.basename(path)} already exists in #{destination_dir}") if exists && !overwrite

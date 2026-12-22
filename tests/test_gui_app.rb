@@ -1374,8 +1374,22 @@ class TestGuiAppSeveralFiles < Minitest::Test
     assert_path_exists path("a.txt")
   end
 
-  # The folders are agreed to once and the agreement goes with every file, so
-  # that a dry run, which never creates them, does not ask again each time.
+  # File.identical? follows links, so a link to the very file being moved
+  # counted as the file being there already.
+  def test_a_link_to_the_file_at_the_destination_is_refused
+    write("a.txt")
+    File.symlink(path("a.txt"), File.join(mkdir("dest"), "a.txt"))
+
+    %w[copy move].each do |operation|
+      result = transfer(operation, "a.txt", path("dest"))
+      assert_equal "error", result["status"], operation
+      assert_includes result["message"], "symbolic link"
+    end
+    assert_path_exists path("a.txt")
+  end
+
+  # The page sends the agreement to new folders until the first file is there.
+  # Should the folder then go missing, that is a new question.
   def test_a_batch_into_a_new_folder_agrees_once_and_leaves_what_cannot_go
     %w[a.txt b.txt gone.txt taken.txt].each { |name| write(name, "#{name}\n") }
     ids = %w[a.txt b.txt gone.txt taken.txt].to_h { |name| [name, id(name)] }
@@ -1385,7 +1399,9 @@ class TestGuiAppSeveralFiles < Minitest::Test
 
     statuses = ids.map do |name, file|
       write("new/2026/taken.txt", "already here\n") if name == "taken.txt"
-      json(post("/api/move", { "id" => file, "destination" => folder, "createFolders" => agreed }))["status"]
+      result = json(post("/api/move", { "id" => file, "destination" => folder, "createFolders" => agreed }))
+      agreed = [] if result["transferred"]
+      result["status"]
     end
 
     assert_equal %w[ok ok error conflict], statuses

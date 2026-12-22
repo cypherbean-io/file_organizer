@@ -156,9 +156,10 @@ created/modified/accessed times, hidden/executable/symlink status.
   checks as if it had been moved or copied alone. The files are listed before
   it starts. It never sends the confirmation to overwrite with them: a file
   whose name is taken stays where it is and is named afterwards. Agreeing to
-  new folders covers the whole selection, and those folders only. Opening,
-  renaming, checksums and deleting are refused while files are selected, so
-  that none of them can apply to a file you did not mean.
+  new folders holds until the first file is there; if they are missing again
+  after that, you are asked again. Opening, renaming, checksums and deleting
+  are refused while files are selected, so that none of them can apply to a
+  file you did not mean.
 - **Renames cannot clobber.** The new name is staked out with `link(2)`,
   which fails if the name is taken, before the old one is dropped — so a
   file that appears between the check and the rename is not destroyed. A

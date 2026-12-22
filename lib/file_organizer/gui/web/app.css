@@ -813,7 +813,7 @@ dialog::backdrop {
 .sheet-body .names li { padding: 2px 0; overflow-wrap: anywhere; }
 .sheet-body progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .sheet-body .current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#progress-title:focus { outline: none; }
+#progress-title:focus, #dialog-title:focus { outline: none; }
 #progress-note { min-height: 1.4em; }
 .sheet-body .warnbox {
   display: flex;
