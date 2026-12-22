@@ -1564,6 +1564,85 @@ class TestGuiAppDuplicates < Minitest::Test
     assert_equal 2, duplicates["pending"].size
   end
 
+  # Moves a.txt to the folder "out", saying that +copies+ stay behind.
+  def move_leaving(copies, destination: "out")
+    json(post("/api/move", { "id" => id("a.txt"), "destination" => path(destination), "copies" => copies }))
+  end
+
+  def two_copies
+    %w[a.txt b.txt].each { |name| write(name, "same\n") }
+    FileUtils.mkdir_p(path("out"))
+    check("a.txt", "b.txt")
+  end
+
+  def test_a_copy_can_be_moved_while_another_one_stays
+    two_copies
+
+    assert_equal "ok", move_leaving([id("b.txt")])["status"]
+    assert_path_exists path("out/a.txt")
+  end
+
+  def test_a_copy_is_not_moved_once_the_one_to_stay_is_gone
+    two_copies
+    stays = id("b.txt")
+    File.delete(path("b.txt"))
+
+    assert_equal "alone", move_leaving([stays])["status"]
+    assert_path_exists path("a.txt")
+  end
+
+  def test_a_copy_is_not_moved_once_the_one_to_stay_has_changed
+    two_copies
+    File.binwrite(path("b.txt"), "else\n")
+
+    assert_equal "alone", move_leaving([id("b.txt")])["status"]
+    assert_path_exists path("a.txt")
+  end
+
+  def test_one_of_several_copies_that_stay_is_enough
+    two_copies
+
+    assert_equal "ok", move_leaving(["junk", 7, id("gone.txt"), id("b.txt")])["status"]
+  end
+
+  # It would keep the name, but it is the file itself and no copy of it.
+  def test_another_name_of_the_same_file_does_not_count_as_a_copy
+    write("a.txt", "same\n")
+    File.link(path("a.txt"), path("b.txt"))
+    FileUtils.mkdir_p(path("out"))
+    check("a.txt", "b.txt")
+
+    assert_equal "alone", move_leaving([id("b.txt")])["status"]
+  end
+
+  def test_a_file_is_no_copy_of_itself
+    two_copies
+
+    assert_equal "alone", move_leaving([id("a.txt")])["status"]
+  end
+
+  def test_a_file_that_was_not_read_is_not_known_to_be_a_copy
+    two_copies
+    json(get("/api/duplicates?generation=#{session.generation}&fresh=1"))
+
+    assert_equal "alone", move_leaving([id("b.txt")])["status"]
+  end
+
+  def test_saying_that_no_copy_stays_moves_nothing
+    two_copies
+
+    assert_equal "alone", move_leaving([])["status"]
+    assert_equal "alone", move_leaving("b.txt")["status"]
+    assert_path_exists path("a.txt")
+  end
+
+  def test_nobody_is_asked_for_a_folder_when_nothing_would_be_moved_there
+    two_copies
+
+    assert_equal "alone", move_leaving([], destination: "new")["status"]
+    refute_path_exists path("new")
+  end
+
   # What is in the folder now outlives what was checked in an earlier one.
   def test_what_the_groups_rest_on_is_not_the_first_to_be_forgotten
     %w[a.txt b.txt].each { |name| write(name, "same\n") }

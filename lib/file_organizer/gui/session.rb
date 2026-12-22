@@ -19,6 +19,10 @@ module FileOrganizer
       # one would never be done.
       MAX_CHECKSUMS = MAX_ENTRIES
 
+      # How many ids +copy_stays?+ looks at, since each one takes a look at the
+      # disk. The page sends no more than that.
+      MAX_COPIES = 20
+
       # The answer to "which file does this id mean?". +error+ is :stale when
       # the id was handed out for a folder the session has since left, and
       # :missing when it names nothing usable here.
@@ -213,6 +217,22 @@ module FileOrganizer
         { generation: generation, truncated: truncated,
           pending: candidates.reject { |info| known[info] },
           groups: Duplicates.groups(candidates) { |info| known[info] } }
+      end
+
+      # Whether one of the files +ids+ stand for has, at this moment, the same
+      # content as +info+ without being that file under another name. Goes by
+      # remembered checksums: a file that has changed since it was read, or
+      # that never was, is not known to be a copy of anything.
+      def copy_stays?(info, ids)
+        digest = @lock.synchronize { recall(info.content_key) }
+        return false unless digest && ids.is_a?(Array)
+
+        ids.first(MAX_COPIES).any? do |id|
+          other = find(id)
+          next false if other.nil? || other.path == info.path || (info.inode && info.inode == other.inode)
+
+          @lock.synchronize { recall(other.content_key) } == digest
+        end
       end
 
       # Tells long-running work (a checksum of a huge file) to give up: the

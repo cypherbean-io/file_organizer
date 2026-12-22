@@ -170,16 +170,17 @@ created/modified/accessed times, hidden/executable/symlink status.
   for them changes no file, and works in read-only mode. Which file of a group
   to keep is only a suggestion: the oldest, and of the same age the one with
   the shortest name. In the list of duplicates, the key and the button that
-  select every file leave that one out. Files selected while another copy
-  stays behind are checked again on every reload, on every search, and right
-  before they are moved: should the last copy to stay be gone or changed by
-  then, nothing is moved, the files concerned are unselected, and the page
-  says which. Selecting every copy by hand remains possible. That check goes
-  by the size and the dates of the files, as does everything remembered about
-  their content; a program that writes to a file without either changing goes
-  unnoticed until the next search, which reads the files anew. Links, empty
-  files and further names of the same file (hard links) are left out, as
-  removing them would free nothing.
+  select every file leave that one out. When a file was selected while another
+  copy was not, the program looks for that other copy right before it moves
+  the file: should it be gone or changed by then, the file is not moved and
+  the batch ends. The page also unselects such files on every reload and every
+  search, and says which. Selecting every copy by hand remains possible. All
+  of this goes by the size and the dates of the files, as does everything
+  remembered about their content; a program that writes to a file without
+  either changing goes unnoticed until the next search. Every search reads the
+  files anew, unless it goes on from one that was stopped. Links, empty files
+  and further names of the same file (hard links) are left out, as removing
+  them would free nothing.
 - **Renames cannot clobber.** The new name is staked out with `link(2)`,
   which fails if the name is taken, before the old one is dropped — so a
   file that appears between the check and the rename is not destroyed. A

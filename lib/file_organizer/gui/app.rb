@@ -283,8 +283,14 @@ module FileOrganizer
       # the terminal — it takes the word "yes", checked here and not only in
       # the page. Folders that are not there are only created for a request
       # that names them; until then the answer says which they are.
+      #
+      # A file selected because it is an extra copy comes with the ids of the
+      # +copies+ that stay behind. If none of them is there any more, this is
+      # the last one, and nobody has agreed to moving that.
       def transfer(request, operation)
         with_file(request) do |info, generation|
+          next no_copy_stays if request.json.key?("copies") && !@session.copy_stays?(info, request.json["copies"])
+
           destination = request.string("destination").to_s
           next failure("A destination folder is required.") if destination.empty?
 
@@ -394,6 +400,11 @@ module FileOrganizer
         return missing_file if lookup.info.nil?
 
         yield lookup.info, lookup.generation
+      end
+
+      def no_copy_stays
+        Response.json({ "status" => "alone",
+                        "message" => "No other copy of this file is known to stay in the folder." })
       end
 
       def missing_file
