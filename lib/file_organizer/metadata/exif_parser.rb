@@ -5,14 +5,15 @@ module FileOrganizer
     # Minimal, defensive TIFF/EXIF reader in pure Ruby.
     #
     # Only whitelisted tags are decoded, every offset is bounds-checked
-    # against the in-memory buffer, IFD entry counts are capped, and only the
-    # two known sub-IFDs (EXIF and GPS) are followed — so a crafted file can
-    # neither read out of bounds nor send the parser into a loop.
+    # against the in-memory buffer, and IFD entry counts are capped. Each tag
+    # is decoded once, and the two known sub-IFDs (EXIF and GPS) are followed
+    # once — so a crafted file can neither read out of bounds, nor send the
+    # parser into a loop, nor multiply the work by repeating itself.
     class ExifParser
       TYPE_SIZES = { 1 => 1, 2 => 1, 3 => 2, 4 => 4, 5 => 8, 6 => 1,
                      7 => 1, 8 => 2, 9 => 4, 10 => 8, 11 => 4, 12 => 8 }.freeze
       MAX_IFD_ENTRIES = 256
-      MAX_VALUE_COUNT = 65_536
+      MAX_VALUE_COUNT = 4_096
 
       IFD0_TAGS = {
         0x0100 => "Width",
@@ -53,6 +54,7 @@ module FileOrganizer
         @data = tiff_data.to_s.b
         @fields = {}
         @gps = {}
+        @seen = {}
       end
 
       def parse
@@ -82,8 +84,11 @@ module FileOrganizer
 
       def parse_entry(entry_offset, table)
         label = table[u16(entry_offset)]
-        return if label.nil?
+        # A directory may hold a tag only once. A repeat is dropped before it is
+        # decoded, whether or not the first one had anything to show.
+        return if label.nil? || @seen.key?(label)
 
+        @seen[label] = true
         type = u16(entry_offset + 2)
         count = u32(entry_offset + 4)
         return if type.nil? || count.nil? || count > MAX_VALUE_COUNT
@@ -96,7 +101,7 @@ module FileOrganizer
         when :gps_ifd then parse_gps(scalar(value))
         else
           text = present(label, value)
-          @fields[label] = text unless text.nil? || @fields.key?(label)
+          @fields[label] = text unless text.nil?
         end
       end
 

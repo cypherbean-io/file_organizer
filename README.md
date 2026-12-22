@@ -144,6 +144,11 @@ created/modified/accessed times, hidden/executable/symlink status.
   file that appears between the check and the rename is not destroyed. A
   case-only rename on a case-insensitive filesystem is recognized as a
   rename rather than reported as a collision.
+- **A failed rename or move is undone.** If the old name cannot be dropped —
+  in a folder you may not remove files from, say — the new one is taken
+  back, so the file is not left with two names. If even that fails, or if a
+  move to another disk has made its copy but cannot remove the original, the
+  message says that both are there.
 - **System and home directories take an explicit `yes`** before their
   contents are offered up for renaming or deletion.
 - **Subdirectories are never touched** — only regular files and symlinks in
@@ -160,8 +165,9 @@ created/modified/accessed times, hidden/executable/symlink status.
   cannot inject commands. On Windows, where `cmd.exe` re-parses its command
   line, a path containing characters it treats as syntax is refused rather
   than quoted and hoped for.
-- **Terminal escape protection** — file names, metadata tags, and text
-  previews are sanitized before display. Control characters (including ESC),
+- **Terminal escape protection** — file names, metadata tags, text
+  previews, and system error messages (which quote the path) are sanitized
+  before display. Control characters (including ESC),
   Unicode format characters (including the bidirectional overrides that turn
   `invoice<RLO>gnp.exe` into an innocent-looking `invoice.png`), and the
   Unicode line and paragraph separators are all replaced with visible
@@ -182,9 +188,12 @@ created/modified/accessed times, hidden/executable/symlink status.
   outside the directory in play.
 - **Bounded, defensive parsing** — the metadata parsers read only capped
   header/metadata segments (never whole files), bounds-check every offset,
-  cap the hunt for a marker in a corrupt file, and treat corrupt data as
-  "no metadata" rather than crashing. File content is never evaluated or
-  executed.
+  and treat corrupt data as "no metadata" rather than crashing. The work is
+  capped per file as well as per read: at most 1,000 segments, chunks or
+  blocks are looked at, the hunt for markers in a corrupt file has one
+  budget, and each EXIF directory and tag is decoded once — so a small
+  crafted file cannot keep the program busy. File content is never
+  evaluated or executed.
 
 ## Tests
 
@@ -243,6 +252,11 @@ of rules:
 - **Bounded requests** — request lines, headers, bodies and connection
   lifetimes are all capped, and a single event loop hands sockets to workers
   only when a request is actually arriving on them.
+- **Launchers are not waited for** — the browser, and any application a file
+  is opened with, is started in a process group of its own and given two
+  seconds to report a failure. One that is still running by then counts as
+  opened: it neither holds up the page nor is stopped by Ctrl-C in the
+  terminal.
 
 ## Project layout
 

@@ -32,13 +32,16 @@ module FileOrganizer
       app = App.new(session: session, token: token, hosts: server.hosts,
                     origin: server.origin, on_quit: -> { server.stop })
 
-      launch_dir = announce(session, server.url("/?t=#{token}"), open_browser)
+      # In a thread of its own, so that the page is served from the start and
+      # not only once the browser has been launched.
+      announcement = Thread.new { announce(session, server.url("/?t=#{token}"), open_browser) }
       server.run(app)
       Console.say("GUI stopped.")
     rescue Errno::EADDRINUSE, Errno::EACCES => e
-      abort("file_organizer: could not listen on port #{port}: #{e.message}")
+      abort("file_organizer: could not listen on port #{port}: #{Console.safe(e.message)}")
     ensure
       session&.stop!
+      launch_dir = announcement&.value
       FileUtils.remove_entry(launch_dir, true) if launch_dir
     end
 
@@ -75,12 +78,19 @@ module FileOrganizer
       Console.flush
       return nil unless open_browser
 
-      launch_dir, page = write_launch_page(url)
-      opened = Viewer.open_in_browser(page)
+      launch_dir, opened = launch_browser(url)
       Console.say(opened ? "  Opening your browser…" : "  No browser could be launched — open the address above yourself.")
       Console.say
       Console.flush
       launch_dir
+    end
+
+    # Returns [the directory of the launch page, whether a browser opened it].
+    def launch_browser(url)
+      dir, page = write_launch_page(url)
+      [dir, Viewer.open_in_browser(page)]
+    rescue SystemCallError # nowhere to write the page
+      [nil, false]
     end
 
     # The address carries the session key, and the command line of a process

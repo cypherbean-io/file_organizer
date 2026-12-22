@@ -9,6 +9,11 @@ module FileOrganizer
       MAX_TAG_BYTES = 1 << 20
       SYNC_BYTE = "\xFF".b.freeze
       MAX_TEXT_BYTES = 4096
+      # Chunks (or FLAC blocks) looked at per file. Real files have a handful;
+      # an empty one takes a few bytes, so without a cap a crafted file — or a
+      # sparse one that merely claims to be huge — keeps the loop going for as
+      # long as it likes.
+      MAX_CHUNKS = 1_000
 
       ID3V23_FRAMES = {
         "TIT2" => "Title", "TPE1" => "Artist", "TALB" => "Album",
@@ -264,25 +269,18 @@ module FileOrganizer
 
           byte_rate = nil
           data_size = nil
-          while (chunk = io.read(8)) && chunk.bytesize == 8
-            chunk_id = chunk.byteslice(0, 4)
-            chunk_size = Binary.u32le(chunk, 4)
-            break if chunk_size.nil?
-
+          each_chunk(io, "V") do |chunk_id, chunk_size|
             if chunk_id == "fmt "
               fmt = io.read([chunk_size, 16].min).to_s
-              io.seek(chunk_size - fmt.bytesize, IO::SEEK_CUR) if chunk_size > fmt.bytesize
               format_code, channels, sample_rate, rate, _block, bits = fmt.unpack("vvVVvv")
               byte_rate = rate
               fields["Codec"] = format_code == 1 ? "PCM (uncompressed)" : "WAVE format code #{format_code}"
               fields["Channels"] = channels
               fields["Sample rate"] = "#{sample_rate} Hz"
               fields["Bit depth"] = "#{bits}-bit" if bits
-            else
-              data_size = chunk_size if chunk_id == "data"
-              io.seek(chunk_size, IO::SEEK_CUR)
+            elsif chunk_id == "data"
+              data_size = chunk_size
             end
-            io.seek(1, IO::SEEK_CUR) if chunk_size.odd?
           end
 
           if byte_rate&.positive? && data_size
@@ -292,6 +290,22 @@ module FileOrganizer
         fields
       end
 
+      # Yields the id and size of each chunk of a RIFF or IFF file, with +io+ at
+      # its first byte; the block may read as much or as little of it as it
+      # likes. +size_format+ is how the file stores a size, as for unpack. A
+      # chunk of odd size is followed by one byte of padding.
+      def each_chunk(io, size_format)
+        MAX_CHUNKS.times do
+          header = io.read(8)
+          break unless header&.bytesize == 8
+
+          id, size = header.unpack("a4#{size_format}")
+          start = io.pos
+          yield id, size
+          io.seek(start + size + (size & 1), IO::SEEK_SET)
+        end
+      end
+
       # --- FLAC ----------------------------------------------------------
 
       def flac(path)
@@ -299,35 +313,33 @@ module FileOrganizer
         SafeFile.open(path) do |io|
           return {} unless io.read(4) == "fLaC"
 
-          last = false
-          until last
+          comments_read = false
+          MAX_CHUNKS.times do
             header = io.read(4)
             break if header.nil? || header.bytesize < 4
 
-            last = (header.getbyte(0) & 0x80).positive?
             type = header.getbyte(0) & 0x7F
             size = Binary.u24be(header, 1).to_i
+            start = io.pos
 
             case type
-            when 0 then read_flac_streaminfo(io, size, fields)
+            when 0 then read_flac_streaminfo(io.read([size, 34].min).to_s, fields)
             when 4
-              block = io.read([size, MAX_TAG_BYTES].min).to_s
-              io.seek(size - block.bytesize, IO::SEEK_CUR) if size > block.bytesize
-              vorbis_comments(block).each { |key, value| fields[key] = value unless fields.key?(key) }
-            when 6
-              fields["Embedded artwork"] = "yes"
-              io.seek(size, IO::SEEK_CUR)
-            else
-              io.seek(size, IO::SEEK_CUR)
+              unless comments_read # the format allows one such block
+                merge_missing(fields, vorbis_comments(io.read([size, MAX_TAG_BYTES].min).to_s))
+                comments_read = true
+              end
+            when 6 then fields["Embedded artwork"] = "yes"
             end
+            break if header.getbyte(0) & 0x80 != 0 # the last block
+
+            io.seek(start + size, IO::SEEK_SET)
           end
         end
         fields
       end
 
-      def read_flac_streaminfo(io, size, fields)
-        info = io.read([size, 34].min).to_s
-        io.seek(size - info.bytesize, IO::SEEK_CUR) if size > info.bytesize
+      def read_flac_streaminfo(info, fields)
         packed = Binary.u64be(info, 10)
         return if packed.nil?
 
@@ -493,26 +505,18 @@ module FileOrganizer
                            %w[AIFF AIFC].include?(form.byteslice(8, 4))
 
           fields["Codec"] = form.byteslice(8, 4) == "AIFC" ? "AIFF-C" : "AIFF (uncompressed)"
-          while (chunk = io.read(8)) && chunk.bytesize == 8
-            chunk_id = chunk.byteslice(0, 4)
-            chunk_size = Binary.u32be(chunk, 4)
-            break if chunk_size.nil?
+          each_chunk(io, "N") do |chunk_id, chunk_size|
+            next unless chunk_id == "COMM"
 
-            if chunk_id == "COMM"
-              comm = io.read([chunk_size, 18].min).to_s
-              io.seek(chunk_size - comm.bytesize, IO::SEEK_CUR) if chunk_size > comm.bytesize
-              channels, frames, bits = comm.unpack("s>Ns>")
-              rate = extended80_to_f(comm.byteslice(8, 10))
-              fields["Channels"] = channels
-              fields["Bit depth"] = "#{bits}-bit" if bits
-              if rate.positive?
-                fields["Sample rate"] = "#{rate.round} Hz"
-                fields["Duration"] = Binary.duration_label(frames / rate) if frames&.positive?
-              end
-            else
-              io.seek(chunk_size, IO::SEEK_CUR)
+            comm = io.read([chunk_size, 18].min).to_s
+            channels, frames, bits = comm.unpack("s>Ns>")
+            rate = extended80_to_f(comm.byteslice(8, 10))
+            fields["Channels"] = channels
+            fields["Bit depth"] = "#{bits}-bit" if bits
+            if rate.positive?
+              fields["Sample rate"] = "#{rate.round} Hz"
+              fields["Duration"] = Binary.duration_label(frames / rate) if frames&.positive?
             end
-            io.seek(1, IO::SEEK_CUR) if chunk_size.odd?
           end
         end
         fields

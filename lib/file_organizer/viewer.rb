@@ -9,6 +9,10 @@ module FileOrganizer
     PREVIEW_BYTES = 8192
     PREVIEW_LINES = 40
 
+    # How long to wait for a launcher's verdict before taking it to have
+    # worked (see +launch+).
+    LAUNCH_GRACE_SECONDS = 2
+
     # cmd.exe re-parses the command line it is handed, so a path containing
     # any of these cannot be passed through "start" safely at all. Such a
     # path is refused rather than quoted and hoped for.
@@ -20,11 +24,14 @@ module FileOrganizer
     # never interpolated into a shell command, so file names containing
     # shell metacharacters cannot inject commands. Returns true on success,
     # false if no opener exists or it failed.
-    def open_with_default_app(path)
+    #
+    # The terminal interface waits: the opener may run a viewer in that very
+    # terminal, which must not share it with our prompt. The GUI does not.
+    def open_with_default_app(path, wait: true)
       command = opener_command(File.expand_path(path))
       return false if command.nil?
 
-      !!system(*command)
+      wait ? !!system(*command) : launch(command)
     end
 
     # Hands the GUI's launch page (see Gui.write_launch_page) to the system
@@ -36,7 +43,24 @@ module FileOrganizer
       command = opener_command(File.expand_path(page))
       return false if command.nil?
 
-      !!system(*command, out: File::NULL, err: File::NULL)
+      launch(command)
+    end
+
+    # Starts a launcher without being held up by it. Most hand over and exit at
+    # once, and then their exit status is the answer; but some (xdg-open on a
+    # desktop it does not recognize) stay for as long as the application runs,
+    # so one still running after +grace+ seconds is taken to have worked.
+    #
+    # It gets a process group of its own, where there is such a thing: Ctrl-C in
+    # the terminal reaches our whole group, and stopping the GUI must not take
+    # the user's browser or an open document with it.
+    def launch(command, grace: LAUNCH_GRACE_SECONDS)
+      group = Process.respond_to?(:setpgid) ? { pgroup: true } : {}
+      pid = Process.spawn(*command, in: File::NULL, out: File::NULL, err: File::NULL, **group)
+      launcher = Process.detach(pid)
+      launcher.join(grace).nil? || !!launcher.value.success?
+    rescue SystemCallError # no such launcher
+      false
     end
 
     def opener_command(absolute_path)
@@ -63,7 +87,7 @@ module FileOrganizer
       truncated = size > data.bytesize || all_lines.size > PREVIEW_LINES
       [lines, truncated]
     rescue SystemCallError, IOError => e
-      [["(could not read file: #{e.message})"], false]
+      [["(could not read file: #{Console.safe(e.message)})"], false]
     end
   end
 end

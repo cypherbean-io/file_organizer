@@ -55,7 +55,7 @@ module FileOrganizer
 
         request.get? ? handle_get(request) : handle_post(request)
       rescue StandardError => e
-        warn("file_organizer: GUI error: #{e.class}: #{e.message}")
+        warn("file_organizer: GUI error: #{e.class}: #{Console.safe(e.message)}")
         Response.json({ "status" => "error", "message" => "The program hit an internal error." }, status: 500)
       end
 
@@ -265,7 +265,9 @@ module FileOrganizer
                                     "not from the content.")
           end
           next success("[dry run] would hand the file to the system default application.") if @session.dry_run?
-          next success("Opened with the system default application.") if Viewer.open_with_default_app(info.path)
+          if Viewer.open_with_default_app(info.path, wait: false)
+            next success("Opened with the system default application.")
+          end
 
           failure("Could not open the file (no system opener available).")
         end

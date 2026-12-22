@@ -6,8 +6,32 @@ require "minitest/mock"
 # Operations is the shared core behind both front ends, so these tests call
 # it directly: no prompts, just a Result for every outcome.
 
+# Makes unlink(2) fail for some names, as it does in a folder the user may
+# not remove files from.
+module UnlinkRefusal
+  def refusing_to_unlink(*names, &block)
+    unlink = File.method(:unlink)
+    refusing = ->(name) { names.include?(name) ? raise(Errno::EACCES, name) : unlink.call(name) }
+    File.stub(:unlink, refusing, &block)
+  end
+end
+
 class TestOperationsRename < Minitest::Test
   include OrganizerTest
+  include UnlinkRefusal
+
+  # Regression: the new name was linked first and stayed when the old one
+  # could not be dropped — two names for one file, reported as a failure.
+  def test_a_rename_that_cannot_drop_the_old_name_takes_the_new_one_back
+    file = write("before.txt", "content\n")
+    result = refusing_to_unlink(file) { Operations.rename(file, "after.txt") }
+
+    assert result.error?
+    assert_equal file, result.path
+    assert_includes result.message, "Rename failed"
+    assert_equal ["before.txt"], Dir.children(@dir)
+    assert_equal "content\n", File.read(file)
+  end
 
   def test_renames_a_file_and_returns_the_new_path
     file = write("before.txt", "content\n")
@@ -230,6 +254,7 @@ end
 
 class TestOperationsTransfer < Minitest::Test
   include OrganizerTest
+  include UnlinkRefusal
 
   def setup
     super
@@ -583,6 +608,63 @@ class TestOperationsTransfer < Minitest::Test
     assert_equal 0o640, File.stat(@target).mode & 0o7777
     assert_equal stamp.to_i, File.mtime(@target).to_i
     refute_equal source_inode, File.stat(@target).ino, "the fallback copy really ran"
+  end
+
+  def test_a_move_that_cannot_drop_the_old_name_takes_the_new_one_back
+    result = refusing_to_unlink(@source) { Operations.move(@source, @destination) }
+
+    assert result.error?
+    assert_equal @source, result.path
+    assert_includes result.message, "Move failed"
+    assert_empty Dir.children(@destination)
+    assert_equal "payload\n", File.read(@source)
+  end
+
+  # Once the old name is gone the new one is all that is left of the file, so
+  # taking it back would destroy it.
+  def test_a_move_whose_old_name_vanished_meanwhile_keeps_the_new_one
+    unlink = File.method(:unlink)
+    vanished = ->(name) { unlink.call(name) && raise(Errno::ENOENT, name) }
+    result = File.stub(:unlink, vanished) { Operations.move(@source, @destination) }
+
+    assert result.ok?, result.message
+    assert_equal "payload\n", File.read(@target)
+  end
+
+  def test_taking_a_move_back_never_removes_a_file_that_replaced_the_new_name
+    unlink = File.method(:unlink)
+    replaced = lambda do |name|
+      unlink.call(@target)
+      File.binwrite(@target, "someone else's\n")
+      raise Errno::EACCES, name
+    end
+    result = File.stub(:unlink, replaced) { Operations.move(@source, @destination) }
+
+    assert result.error?
+    assert_equal "someone else's\n", File.read(@target)
+    assert_equal "payload\n", File.read(@source)
+  end
+
+  def test_a_move_that_cannot_be_taken_back_says_both_names_are_one_file
+    result = refusing_to_unlink(@source, @target) { Operations.move(@source, @destination) }
+
+    assert result.error?
+    assert_includes result.message, "#{@target} is now a second name for the same file"
+    assert File.identical?(@source, @target)
+  end
+
+  # Here the new file is a complete copy of its own, so it stays — but the
+  # outcome must not read as if nothing had happened.
+  def test_a_move_across_filesystems_that_cannot_remove_the_source_says_so
+    result = across_filesystems do
+      refusing_to_unlink(@source) { Operations.move(@source, @destination) }
+    end
+
+    assert result.error?
+    assert_equal @source, result.path
+    assert_includes result.message, "copied to #{@target}, but the original could not be removed"
+    assert_equal "payload\n", File.read(@source)
+    assert_equal "payload\n", File.read(@target)
   end
 
   def test_failed_cross_filesystem_copy_keeps_the_source

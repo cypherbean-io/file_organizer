@@ -337,7 +337,7 @@ module FileOrganizer
         write(connection.socket, Response.text(e.message, status: e.status), keep_alive: false)
         release(connection)
       rescue StandardError => e
-        warn("file_organizer: GUI request failed: #{e.class}: #{e.message}")
+        warn("file_organizer: GUI request failed: #{e.class}: #{Console.safe(e.message)}")
         release(connection)
       end
 
