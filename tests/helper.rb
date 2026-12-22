@@ -50,6 +50,17 @@ module OrganizerTest
     path(name).tap { |dir| FileUtils.mkdir_p(dir) }
   end
 
+  # Runs the block with +owner::name+ set to +value+, restoring it afterwards.
+  def with_constant(owner, name, value)
+    original = owner.const_get(name, false)
+    owner.send(:remove_const, name)
+    owner.const_set(name, value)
+    yield
+  ensure
+    owner.send(:remove_const, name) if owner.const_defined?(name, false)
+    owner.const_set(name, original)
+  end
+
   # Runs the block with +lines+ queued on stdin. Returns the block's value;
   # everything printed is available afterwards from +output+.
   def answering(*lines)

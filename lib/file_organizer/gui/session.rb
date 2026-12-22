@@ -11,10 +11,13 @@ module FileOrganizer
       # absurd number of them cannot exhaust memory or the page.
       MAX_ENTRIES = 5_000
 
-      # Upper bounds on remembered detections and checksums before the memory
-      # is reset.
+      # How many detections are remembered before that memory is reset.
       MAX_DETECTIONS = 20_000
-      MAX_CHECKSUMS = 2_000
+
+      # How many checksums are remembered before the oldest is forgotten. All
+      # those of one listing have to fit, or looking for duplicates in a full
+      # one would never be done.
+      MAX_CHECKSUMS = MAX_ENTRIES
 
       # The answer to "which file does this id mean?". +error+ is :stale when
       # the id was handed out for a folder the session has since left, and
@@ -156,7 +159,7 @@ module FileOrganizer
       def checksum(info)
         key = info.content_key
         @lock.synchronize do
-          return [:ok, @checksums[key]] if @checksums.key?(key)
+          return [:ok, recall(key)] if @checksums.key?(key)
           return [:busy, nil] if @hashing.key?(key)
 
           @hashing[key] = true
@@ -170,10 +173,26 @@ module FileOrganizer
         return [:stopped, nil] if digest.nil?
 
         @lock.synchronize do
-          @checksums.clear if @checksums.size >= MAX_CHECKSUMS
+          @checksums.shift while @checksums.size >= MAX_CHECKSUMS
           @checksums[key] = digest
         end
         [:ok, digest]
+      end
+
+      # Which files of the folder, as it is right now, have the same content —
+      # as far as their checksums are remembered; +pending+ are the files whose
+      # +checksum+ is still needed to tell. No file is read here, so the answer
+      # is quick however large they are. Gives { generation:, pending:
+      # [FileInfo], groups: [[FileInfo]], truncated: }; see Duplicates.groups
+      # for the order.
+      def duplicates
+        directory, generation = @lock.synchronize { [@directory, @generation] }
+        entries, truncated = Directory.entries(directory, limit: MAX_ENTRIES)
+        candidates = Duplicates.candidates(entries)
+        known = @lock.synchronize { candidates.to_h { |info| [info, recall(info.content_key)] } }
+        { generation: generation, truncated: truncated,
+          pending: candidates.reject { |info| known[info] },
+          groups: Duplicates.groups(candidates) { |info| known[info] } }
       end
 
       # Tells long-running work (a checksum of a huge file) to give up: the
@@ -187,6 +206,14 @@ module FileOrganizer
       end
 
       private
+
+      # A remembered checksum, or nil. What was last asked for is the last to
+      # be forgotten. Call with the lock held.
+      def recall(key)
+        digest = @checksums.delete(key)
+        @checksums[key] = digest if digest
+        digest
+      end
 
       # Type detection reads the head of the file. It is remembered against
       # FileInfo#content_key — which changes whenever the file is replaced,

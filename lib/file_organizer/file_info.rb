@@ -55,6 +55,12 @@ module FileOrganizer
       [path, @stat.dev, @stat.ino, @stat.size, @stat.mtime.to_r, @stat.ctime.to_r]
     end
 
+    # What two names of the same file (hard links) have in common, or nil on a
+    # file system that does not number its files.
+    def inode
+      [@stat.dev, @stat.ino] unless @stat.ino.zero?
+    end
+
     # True when the extension claims a type the content contradicts.
     def extension_mismatch?
       return @extension_mismatch if defined?(@extension_mismatch)

@@ -349,6 +349,16 @@ button, input, select { font: inherit; color: inherit; }
   color: var(--accent-text);
 }
 
+.dupnote { padding: 0 12px 10px; font-size: 12px; color: var(--text-dim); }
+.dupnote strong { color: var(--text); font-weight: 600; }
+.dupnote p + p { margin-top: 3px; }
+
+/* Between two groups of duplicates, in the list and in the gallery. */
+.groupgap { height: 1px; margin: 7px 8px; background: var(--line); list-style: none; }
+.gallery .groupgap { grid-column: 1 / -1; margin: 0; }
+.keepmark { display: none; color: var(--accent-text); font-weight: 600; }
+[data-keep="true"] .keepmark { display: inline; }
+
 .tickbar {
   display: flex;
   flex-wrap: wrap;
@@ -913,6 +923,7 @@ kbd {
 .cat-binary { color: var(--cat-binary); }
 .cat-link { color: var(--cat-link); }
 .cat-other { color: var(--cat-other); }
+.cat-duplicates { color: var(--accent); }
 
 ::-webkit-scrollbar { width: 11px; height: 11px; }
 ::-webkit-scrollbar-track { background: transparent; }

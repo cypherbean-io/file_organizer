@@ -83,6 +83,7 @@ module FileOrganizer
         when "/api/text" then text_payload(request)
         when "/api/raw" then raw_payload(request)
         when "/api/hash" then hash_payload(request)
+        when "/api/duplicates" then duplicates_payload(request)
         else Response.text("Not found.", status: 404)
         end
       end
@@ -232,12 +233,33 @@ module FileOrganizer
           status, digest = @session.checksum(info)
           case status
           when :ok then Response.json({ "status" => "ok", "sha256" => digest })
-          when :busy then failure("The checksum of this file is already being computed — it will appear when ready.")
+          when :busy
+            failure("The checksum of this file is already being computed — it will appear when ready.", "busy" => true)
           else failure("Stopped before the checksum was finished.")
           end
         rescue SystemCallError, IOError => e
           failure("Could not compute checksum: #{e.message}")
         end
+      end
+
+      # The page says which folder it is showing, as every id does for it
+      # elsewhere: these are the ids of whatever folder is open now.
+      def duplicates_payload(request)
+        found = @session.duplicates
+        generation = found[:generation]
+        return stale_file unless request.param("generation") == generation.to_s
+
+        Response.json({
+                        "status" => "ok",
+                        "truncated" => found[:truncated],
+                        "pending" => found[:pending].map do |info|
+                          { "id" => @session.id_for(info.name, generation),
+                            "name" => Console.safe(info.name), "size" => info.size }
+                        end,
+                        "groups" => found[:groups].map do |group|
+                          group.map { |info| @session.id_for(info.name, generation) }
+                        end
+                      })
       end
 
       # --- writes -------------------------------------------------------------
@@ -392,8 +414,8 @@ module FileOrganizer
         Response.json({ "status" => "ok", "message" => Console.safe(message) })
       end
 
-      def failure(message)
-        Response.json({ "status" => "error", "message" => Console.safe(message) })
+      def failure(message, extra = {})
+        Response.json({ "status" => "error", "message" => Console.safe(message) }.merge(extra))
       end
 
       # Nothing was done; repeat the request with "confirm": "yes" to go ahead.

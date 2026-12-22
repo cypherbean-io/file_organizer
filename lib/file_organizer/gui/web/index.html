@@ -165,6 +165,7 @@
           <option value="kind">Type</option>
         </select>
       </label>
+      <button type="button" class="btn small" id="find-duplicates" title="Find files in this folder with the same content">Find duplicates</button>
       <div class="viewtoggle" role="group" aria-label="View">
         <button type="button" class="btn icon" id="view-list" aria-pressed="true" title="Detail view" aria-label="Detail view">
           <svg aria-hidden="true"><use href="#i-list"/></svg>
@@ -175,17 +176,15 @@
       </div>
     </div>
 
+    <div class="dupnote" id="dupnote" aria-live="polite" hidden></div>
+
     <div class="tickbar" id="tickbar" hidden>
       <span class="ticked" id="ticked" aria-live="polite" hidden></span>
       <button type="button" class="btn small ghost" id="tick-none" title="Clear the selection (Esc)" hidden>Clear</button>
       <span class="break" hidden></span>
       <button type="button" class="btn small" id="tick-all" title="Select every file shown (a)">Select all shown</button>
-      <button type="button" class="btn small" id="ticked-copy" title="Copy the selected files to another folder (c)">
-        <svg aria-hidden="true"><use href="#i-copy"/></svg>Copy to…
-      </button>
-      <button type="button" class="btn small" id="ticked-move" title="Move the selected files to another folder (m)">
-        <svg aria-hidden="true"><use href="#i-move"/></svg>Move to…
-      </button>
+      <button type="button" class="btn small" id="ticked-copy" title="Copy the selected files to another folder (c)">Copy to…</button>
+      <button type="button" class="btn small" id="ticked-move" title="Move the selected files to another folder (m)">Move to…</button>
     </div>
 
     <ul class="filelist" id="filelist" role="listbox" aria-label="Files" aria-multiselectable="true" tabindex="0"></ul>
@@ -275,7 +274,7 @@
         <dt><kbd>c</kbd></dt><dd>Copy to another folder — every selected file, if there are any</dd>
         <dt><kbd>m</kbd></dt><dd>Move to another folder — every selected file, if there are any</dd>
         <dt><kbd>x</kbd></dt><dd>Select or unselect this file</dd>
-        <dt><kbd>a</kbd></dt><dd>Select every file shown</dd>
+        <dt><kbd>a</kbd></dt><dd>Select every file shown — among duplicates, the extra copies</dd>
         <dt><kbd>d</kbd></dt><dd>Delete (needs a typed confirmation)</dd>
         <dt><kbd>h</kbd></dt><dd>SHA-256 checksum</dd>
         <dt><kbd>g</kbd></dt><dd>Switch between detail and gallery view</dd>

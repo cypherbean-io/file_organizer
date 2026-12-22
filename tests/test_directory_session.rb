@@ -27,17 +27,6 @@ module DirectorySessionTest
     @session ||= Gui::Session.new(@dir, **options)
   end
 
-  # Runs the block with +owner::name+ set to +value+, restoring it afterwards.
-  def with_constant(owner, name, value)
-    original = owner.const_get(name, false)
-    owner.send(:remove_const, name)
-    owner.const_set(name, value)
-    yield
-  ensure
-    owner.send(:remove_const, name) if owner.const_defined?(name, false)
-    owner.const_set(name, original)
-  end
-
   def without_permissions(dir, mode)
     skip "permission checks do not apply to root" if Process.uid.zero?
     File.chmod(mode, dir)
