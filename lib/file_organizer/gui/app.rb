@@ -83,6 +83,7 @@ module FileOrganizer
         when "/api/text" then text_payload(request)
         when "/api/raw" then raw_payload(request)
         when "/api/hash" then hash_payload(request)
+        when "/api/duplicates" then duplicates_payload(request)
         else Response.text("Not found.", status: 404)
         end
       end
@@ -232,12 +233,37 @@ module FileOrganizer
           status, digest = @session.checksum(info)
           case status
           when :ok then Response.json({ "status" => "ok", "sha256" => digest })
-          when :busy then failure("The checksum of this file is already being computed — it will appear when ready.")
+          when :busy
+            failure("The checksum of this file is already being computed — it will appear when ready.", "busy" => true)
           else failure("Stopped before the checksum was finished.")
           end
         rescue SystemCallError, IOError => e
           failure("Could not compute checksum: #{e.message}")
         end
+      end
+
+      # The page says which folder it is showing, as every id does for it
+      # elsewhere: these are the ids of whatever folder is open now. That is
+      # looked at before anything is forgotten, and again afterwards.
+      def duplicates_payload(request)
+        shown = request.param("generation")
+        return stale_file unless shown == @session.generation.to_s
+
+        found = @session.duplicates(fresh: request.param("fresh") == "1")
+        generation = found[:generation]
+        return stale_file unless shown == generation.to_s
+
+        Response.json({
+                        "status" => "ok",
+                        "truncated" => found[:truncated],
+                        "pending" => found[:pending].map do |info|
+                          { "id" => @session.id_for(info.name, generation),
+                            "name" => Console.safe(info.name), "size" => info.size }
+                        end,
+                        "groups" => found[:groups].map do |group|
+                          group.map { |info| @session.id_for(info.name, generation) }
+                        end
+                      })
       end
 
       # --- writes -------------------------------------------------------------
@@ -247,7 +273,9 @@ module FileOrganizer
           new_name = request.string("name").to_s
           next failure("A new name is required.") if new_name.empty?
 
-          report(Operations.rename(info.path, new_name, dry_run: @session.dry_run?), generation)
+          result = Operations.rename(info.path, new_name, dry_run: @session.dry_run?)
+          @session.renamed(info, result.path) if result.ok? && result.path
+          report(result, generation)
         end
       end
 
@@ -255,26 +283,38 @@ module FileOrganizer
       # the terminal — it takes the word "yes", checked here and not only in
       # the page. Folders that are not there are only created for a request
       # that names them; until then the answer says which they are.
+      #
+      # A file selected because it is an extra copy comes with the ids of the
+      # +copies+ that stay behind. If none of them is there any more, this is
+      # the last one, and nobody has agreed to moving that.
       def transfer(request, operation)
         with_file(request) do |info, generation|
-          destination = request.string("destination").to_s
-          next failure("A destination folder is required.") if destination.empty?
+          next transfer_file(request, operation, info, generation) if operation == :copy
 
-          overwrite = request.json["overwrite"] == true
-          if overwrite && request.string("confirm") != "yes"
-            next failure("Overwriting needs the word 'yes' as confirmation.")
-          end
-
-          result = Operations.transfer(info.path, destination, operation,
-                                       overwrite: overwrite, dry_run: @session.dry_run?,
-                                       create_folders: agreed_folders(request, info.path, destination))
-          # A file that was there already is no error, but it went nowhere.
-          transferred = result.ok? && !result.target.nil?
-          @session.remember_folder(File.dirname(result.target)) if transferred
-          report(result, generation, "transferred" => transferred,
-                                     "folders" => (result.folders || []).map { |folder| Console.safe(folder) },
-                                     "recentFolders" => recent_folders)
+          @session.taking_away(info) { transfer_file(request, operation, info, generation) }
         end
+      end
+
+      def transfer_file(request, operation, info, generation)
+        return no_copy_stays if request.json.key?("copies") && !@session.copy_stays?(info, request.json["copies"])
+
+        destination = request.string("destination").to_s
+        return failure("A destination folder is required.") if destination.empty?
+
+        overwrite = request.json["overwrite"] == true
+        if overwrite && request.string("confirm") != "yes"
+          return failure("Overwriting needs the word 'yes' as confirmation.")
+        end
+
+        result = Operations.transfer(info.path, destination, operation,
+                                     overwrite: overwrite, dry_run: @session.dry_run?,
+                                     create_folders: agreed_folders(request, info.path, destination))
+        # A file that was there already is no error, but it went nowhere.
+        transferred = result.ok? && !result.target.nil?
+        @session.remember_folder(File.dirname(result.target)) if transferred
+        report(result, generation, "transferred" => transferred,
+                                   "folders" => (result.folders || []).map { |folder| Console.safe(folder) },
+                                   "recentFolders" => recent_folders)
       end
 
       # The missing folders the request agrees to have created. The page agrees
@@ -294,7 +334,8 @@ module FileOrganizer
         with_file(request) do |info, generation|
           next failure("Deleting needs the word 'yes' as confirmation.") unless request.string("confirm") == "yes"
 
-          report(Operations.delete(info.path, dry_run: @session.dry_run?), generation)
+          result = @session.taking_away(info) { Operations.delete(info.path, dry_run: @session.dry_run?) }
+          report(result, generation)
         end
       end
 
@@ -368,6 +409,11 @@ module FileOrganizer
         yield lookup.info, lookup.generation
       end
 
+      def no_copy_stays
+        Response.json({ "status" => "alone",
+                        "message" => "No other copy of this file is known to stay in the folder." })
+      end
+
       def missing_file
         Response.json({ "status" => "error", "message" => "That file is no longer there." }, status: 404)
       end
@@ -392,8 +438,8 @@ module FileOrganizer
         Response.json({ "status" => "ok", "message" => Console.safe(message) })
       end
 
-      def failure(message)
-        Response.json({ "status" => "error", "message" => Console.safe(message) })
+      def failure(message, extra = {})
+        Response.json({ "status" => "error", "message" => Console.safe(message) }.merge(extra))
       end
 
       # Nothing was done; repeat the request with "confirm": "yes" to go ahead.

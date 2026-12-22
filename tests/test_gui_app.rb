@@ -111,7 +111,7 @@ class TestGuiAppAuthorization < Minitest::Test
     write("notes.txt")
     file = id("notes.txt")
     ["/api/session", "/api/files", "/api/file?id=#{file}", "/api/text?id=#{file}",
-     "/api/raw?id=#{file}", "/api/hash?id=#{file}", "/api/nope"].each do |target|
+     "/api/raw?id=#{file}", "/api/hash?id=#{file}", "/api/duplicates?generation=1", "/api/nope"].each do |target|
       response = get(target, token: nil)
       assert_equal 403, response.status, target
       assert_includes response.body, "Not authorized", target
@@ -245,7 +245,7 @@ class TestGuiAppHostAndOrigin < Minitest::Test
     write("keep.txt")
     file = id("keep.txt")
     targets = ["/api/session", "/api/files", "/api/file?id=#{file}", "/api/text?id=#{file}",
-               "/api/raw?id=#{file}", "/api/hash?id=#{file}"]
+               "/api/raw?id=#{file}", "/api/hash?id=#{file}", "/api/duplicates?generation=1"]
     labels = [{ "sec-fetch-site" => "cross-site" }, { "sec-fetch-site" => "same-site" },
               { "sec-fetch-site" => "" }, { "origin" => "http://evil.example" }, { "origin" => "null" },
               { "origin" => ORIGIN, "sec-fetch-site" => "cross-site" }]
@@ -941,6 +941,7 @@ class TestGuiAppChecksums < Minitest::Test
       release << true
 
       assert_equal "error", second["status"]
+      assert_equal true, second["busy"]
       assert_includes second["message"], "already being computed"
       assert_equal "ok", first.value["status"]
     end
@@ -1418,5 +1419,271 @@ class TestGuiAppSeveralFiles < Minitest::Test
       assert_equal "ok", result["status"], result["message"]
     end
     refute_path_exists path("new")
+  end
+end
+
+# The page asks which files are worth reading, has their checksums computed one
+# by one, and asks again for the groups that makes.
+class TestGuiAppDuplicates < Minitest::Test
+  include GuiAppTest
+
+  def duplicates(generation = session.generation)
+    json(get("/api/duplicates?generation=#{generation}"))
+  end
+
+  def names(list)
+    by_id = json(get("/api/files"))["files"].to_h { |file| [file["id"], file["name"]] }
+    list.map { |id| by_id.fetch(id) }
+  end
+
+  def check(*files)
+    files.each { |name| assert_equal "ok", json(get("/api/hash?id=#{id(name)}"))["status"] }
+  end
+
+  def test_it_first_names_the_files_to_read
+    write("a.txt", "same\n")
+    write("b.txt", "same\n")
+    write("other.txt", "of another size\n")
+    result = duplicates
+
+    assert_equal "ok", result["status"]
+    assert_equal [["a.txt", 5], ["b.txt", 5]], result["pending"].map { |file| file.values_at("name", "size") }
+    assert_equal %w[a.txt b.txt], names(result["pending"].map { |file| file["id"] })
+    assert_empty result["groups"]
+  end
+
+  def test_and_then_the_groups
+    write("a.txt", "same\n")
+    write("b (1).txt", "same\n")
+    write("c.txt", "diff\n")
+    File.utime(0, 0, path("b (1).txt"))
+    check("a.txt", "b (1).txt", "c.txt")
+    result = duplicates
+
+    assert_empty result["pending"]
+    assert_equal([["b (1).txt", "a.txt"]], result["groups"].map { |group| names(group) })
+  end
+
+  def test_a_file_that_changed_since_has_to_be_read_again
+    write("a.txt", "same\n")
+    write("b.txt", "same\n")
+    check("a.txt", "b.txt")
+    File.binwrite(path("b.txt"), "else\n")
+    result = duplicates
+
+    assert_empty result["groups"]
+    assert_equal(%w[b.txt], result["pending"].map { |file| file["name"] })
+  end
+
+  def test_the_wrong_folder_is_stale
+    write("a.txt")
+    before = session.generation
+    post("/api/folder", { "path" => mkdir("other") })
+    response = get("/api/duplicates?generation=#{before}")
+
+    assert_equal 409, response.status
+    assert_equal true, json(response)["stale"]
+  end
+
+  def test_no_generation_is_stale_too
+    assert_equal 409, get("/api/duplicates").status
+  end
+
+  def test_it_works_in_read_only_mode
+    build_app(read_only: true)
+    write("a.txt")
+    write("b.txt")
+
+    assert_equal 2, duplicates["pending"].size
+  end
+
+  def test_it_says_when_not_all_of_the_folder_was_looked_at
+    3.times { |number| write("#{number}.txt") }
+
+    assert_equal false, duplicates["truncated"]
+    with_constant(Gui::Session, :MAX_ENTRIES, 2) { assert_equal true, duplicates["truncated"] }
+  end
+
+  def test_an_odd_name_reaches_the_page_as_safe_text
+    2.times { |number| write("a\e[31m#{number}.txt") }
+
+    assert_equal(["a\\x1B[31m0.txt", "a\\x1B[31m1.txt"], duplicates["pending"].map { |file| file["name"] })
+  end
+
+  # Or a folder with more of them than are remembered would never be done.
+  def test_a_full_memory_only_forgets_the_oldest_checksum
+    %w[a.txt b.txt c.txt].each { |name| write(name, "same\n") }
+    with_constant(Gui::Session, :MAX_CHECKSUMS, 2) { check("a.txt", "b.txt", "c.txt") }
+
+    assert_equal([%w[b.txt c.txt]], duplicates["groups"].map { |group| names(group) })
+  end
+
+  def test_every_file_of_a_full_listing_can_be_remembered
+    assert_operator Gui::Session::MAX_CHECKSUMS, :>=, Gui::Session::MAX_ENTRIES
+  end
+
+  # Reading a large file again for its new name alone could take minutes.
+  def test_a_renamed_file_need_not_be_read_again
+    %w[a.txt b.txt].each { |name| write(name, "same\n") }
+    check("a.txt", "b.txt")
+    post("/api/rename", { "id" => id("b.txt"), "name" => "new.txt" })
+    result = duplicates
+
+    assert_empty result["pending"]
+    assert_equal([%w[a.txt new.txt]], result["groups"].map { |group| names(group) })
+  end
+
+  def test_a_file_that_was_never_read_is_not_known_by_its_new_name_either
+    %w[a.txt b.txt].each { |name| write(name, "same\n") }
+    check("a.txt")
+    post("/api/rename", { "id" => id("b.txt"), "name" => "new.txt" })
+
+    assert_equal(%w[new.txt], duplicates["pending"].map { |file| file["name"] })
+  end
+
+  def test_a_renamed_file_that_changed_meanwhile_has_to_be_read_again
+    %w[a.txt b.txt].each { |name| write(name, "same\n") }
+    check("a.txt", "b.txt")
+    before = session.find(id("b.txt"))
+    File.rename(path("b.txt"), path("new.txt"))
+    File.binwrite(path("new.txt"), "else\n")
+    File.utime(0, 0, path("new.txt"))
+    session.renamed(before, path("new.txt"))
+
+    assert_equal(%w[new.txt], duplicates["pending"].map { |file| file["name"] })
+  end
+
+  # Not every change shows in the size and the dates of a file.
+  def test_a_search_from_scratch_trusts_nothing_it_remembers
+    %w[a.txt b.txt].each { |name| write(name, "same\n") }
+    check("a.txt", "b.txt")
+    fresh = json(get("/api/duplicates?generation=#{session.generation}&fresh=1"))
+
+    assert_equal(%w[a.txt b.txt], fresh["pending"].map { |file| file["name"] })
+    assert_empty fresh["groups"]
+    assert_equal 2, duplicates["pending"].size
+  end
+
+  # Moves a.txt to the folder "out", saying that +copies+ stay behind.
+  def move_leaving(copies, destination: "out")
+    json(post("/api/move", { "id" => id("a.txt"), "destination" => path(destination), "copies" => copies }))
+  end
+
+  def two_copies
+    %w[a.txt b.txt].each { |name| write(name, "same\n") }
+    FileUtils.mkdir_p(path("out"))
+    check("a.txt", "b.txt")
+  end
+
+  def test_a_copy_can_be_moved_while_another_one_stays
+    two_copies
+
+    assert_equal "ok", move_leaving([id("b.txt")])["status"]
+    assert_path_exists path("out/a.txt")
+  end
+
+  def test_a_copy_is_not_moved_once_the_one_to_stay_is_gone
+    two_copies
+    stays = id("b.txt")
+    File.delete(path("b.txt"))
+
+    assert_equal "alone", move_leaving([stays])["status"]
+    assert_path_exists path("a.txt")
+  end
+
+  def test_a_copy_is_not_moved_once_the_one_to_stay_has_changed
+    two_copies
+    File.binwrite(path("b.txt"), "else\n")
+
+    assert_equal "alone", move_leaving([id("b.txt")])["status"]
+    assert_path_exists path("a.txt")
+  end
+
+  def test_one_of_several_copies_that_stay_is_enough
+    two_copies
+
+    assert_equal "ok", move_leaving(["junk", 7, id("gone.txt"), id("b.txt")])["status"]
+  end
+
+  # It would keep the name, but it is the file itself and no copy of it.
+  def test_another_name_of_the_same_file_does_not_count_as_a_copy
+    write("a.txt", "same\n")
+    File.link(path("a.txt"), path("b.txt"))
+    FileUtils.mkdir_p(path("out"))
+    check("a.txt", "b.txt")
+
+    assert_equal "alone", move_leaving([id("b.txt")])["status"]
+  end
+
+  def test_a_file_is_no_copy_of_itself
+    two_copies
+
+    assert_equal "alone", move_leaving([id("a.txt")])["status"]
+  end
+
+  def test_a_file_that_was_not_read_is_not_known_to_be_a_copy
+    two_copies
+    json(get("/api/duplicates?generation=#{session.generation}&fresh=1"))
+
+    assert_equal "alone", move_leaving([id("b.txt")])["status"]
+  end
+
+  def test_saying_that_no_copy_stays_moves_nothing
+    two_copies
+
+    assert_equal "alone", move_leaving([])["status"]
+    assert_equal "alone", move_leaving("b.txt")["status"]
+    assert_path_exists path("a.txt")
+  end
+
+  def test_nobody_is_asked_for_a_folder_when_nothing_would_be_moved_there
+    two_copies
+
+    assert_equal "alone", move_leaving([], destination: "new")["status"]
+    refute_path_exists path("new")
+  end
+
+  # A large file on its way to another disk is still in the folder for a while.
+  def test_a_copy_that_is_leaving_itself_does_not_stay
+    two_copies
+    session.taking_away(session.find(id("b.txt"))) do
+      assert_equal "alone", move_leaving([id("b.txt")])["status"]
+    end
+
+    assert_equal "ok", move_leaving([id("b.txt")])["status"]
+  end
+
+  # As from two tabs. Both may be refused, but never may both be moved.
+  def test_two_copies_moved_at_once_do_not_rely_on_each_other
+    two_copies
+    left = Array.new(40) do
+      [%w[a.txt b.txt], %w[b.txt a.txt]].map do |name, stays|
+        body = { "id" => id(name), "destination" => path("out"), "copies" => [id(stays)] }
+        Thread.new { post("/api/move", body) }
+      end.each(&:join)
+      names = %w[a.txt b.txt].select { |name| File.exist?(path(name)) }
+      (%w[a.txt b.txt] - names).each { |name| File.rename(path("out/#{name}"), path(name)) }
+      check("a.txt", "b.txt")
+      names.size
+    end
+
+    refute_includes left, 0
+  end
+
+  # What is in the folder now outlives what was checked in an earlier one.
+  def test_what_the_groups_rest_on_is_not_the_first_to_be_forgotten
+    %w[a.txt b.txt].each { |name| write(name, "same\n") }
+    write("old/z.txt")
+    check("a.txt", "b.txt")
+    with_constant(Gui::Session, :MAX_CHECKSUMS, 3) do
+      session.change_directory(path("old"))
+      check("z.txt")
+      session.change_directory(@dir)
+      duplicates
+      write("c.txt", "same\n")
+      check("c.txt")
+    end
+
+    assert_equal([%w[a.txt b.txt c.txt]], duplicates["groups"].map { |group| names(group) })
   end
 end

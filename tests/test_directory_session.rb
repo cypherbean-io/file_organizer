@@ -27,23 +27,25 @@ module DirectorySessionTest
     @session ||= Gui::Session.new(@dir, **options)
   end
 
-  # Runs the block with +owner::name+ set to +value+, restoring it afterwards.
-  def with_constant(owner, name, value)
-    original = owner.const_get(name, false)
-    owner.send(:remove_const, name)
-    owner.const_set(name, value)
-    yield
-  ensure
-    owner.send(:remove_const, name) if owner.const_defined?(name, false)
-    owner.const_set(name, original)
-  end
-
   def without_permissions(dir, mode)
     skip "permission checks do not apply to root" if Process.uid.zero?
     File.chmod(mode, dir)
     yield
   ensure
     File.chmod(0o755, dir) if File.directory?(dir)
+  end
+end
+
+class TestContentKey < Minitest::Test
+  include DirectorySessionTest
+
+  # The listing gives a name in the encoding of the file system and an id gives
+  # it in UTF-8. In a locale other than UTF-8 those are different strings.
+  def test_it_does_not_depend_on_the_encoding_of_the_name
+    file = write("caf\u00E9.txt")
+
+    assert_equal FileInfo.new(file.dup.force_encoding("UTF-8")).content_key,
+                 FileInfo.new(file.dup.force_encoding("US-ASCII")).content_key
   end
 end
 

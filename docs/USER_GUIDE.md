@@ -350,6 +350,7 @@ while you work — closing it stops the program.
   would be created and asks first. Folders you used before, marked with a
   clock, come first among the one-click choices until you quit.
 - **Selecting several files** — see [below](#selecting-several-files).
+- **Finding duplicates** — see [below](#finding-duplicates).
 - **Reload**, **theme** (light/dark), **keyboard help**, and **Quit**
   buttons sit in the top bar. Use Reload to see files that another program
   added or changed while the page was open.
@@ -380,6 +381,42 @@ Good to know:
   `--read-only` there are no boxes at all. Opening another folder clears the
   selection.
 
+### Finding duplicates
+
+Click **Find duplicates** above the list. The page compares the content of the
+files in the folder and lists those that are the same, in groups, with the
+group that wastes the most space first. Names and dates make no difference;
+two photos that only look alike are not duplicates.
+
+To clear out the copies:
+
+1. Click **Select extra copies** (or press `a`). It selects every file but the
+   one marked **keep** in each group. That is the oldest one, or, if they are
+   the same age, the one with the shortest name. The content is the same, so
+   this decides which name and date you keep, along with things stored beside
+   the content, such as permissions and Finder tags.
+2. Look through the selection and change it as you like.
+3. Click **Move to…** (or press `m`) and choose a folder for them, for example
+   a new one called `Duplicates`. Look at them there before you delete them.
+
+Good to know:
+
+- Only this folder is searched, not its subfolders.
+- Files that share their size with no other can't have a duplicate, so they
+  are not read. Large files of the same size take a while: roughly a minute
+  for 10 GB.
+- **Stop** (or `Esc`) shows what was found so far. The program still finishes
+  reading the file it was on. Click **Find duplicates** again to go on; what
+  was read before isn't read again. After a search that was not stopped, it
+  starts over and reads everything anew.
+- Files that change after they were compared are left out once you reload the
+  folder. Click **Find duplicates** to compare them again.
+- If the copy that was to stay is deleted or changed by another program while
+  the others are selected, the page does not move the last one. It says which
+  files it has unselected, so that you can look again.
+- Empty files, symbolic links, and second names of the same file (hard links)
+  are left out, because removing those would free no space.
+
 ### Keyboard shortcuts
 
 Press `?` on the page at any time to see these.
@@ -393,7 +430,7 @@ Press `?` on the page at any time to see these.
 | `m` | Move to another folder (every selected file, if there are any) |
 | `d` | Delete (needs a typed confirmation) |
 | `x` | Select or unselect this file |
-| `a` | Select every file shown |
+| `a` | Select every file shown (among duplicates, the extra copies) |
 | `h` | SHA-256 checksum |
 | `g` | Switch between detail and gallery view |
 | `/` | Filter by name |
@@ -523,8 +560,10 @@ name, then press `r` to rename it.
 
 **Find duplicate files**
 
-Press `h` on two files you suspect are the same. Identical SHA-256
-checksums mean identical content.
+In the browser interface, click **Find duplicates**; see
+[Finding duplicates](#finding-duplicates). In the terminal, press `h` on two
+files you suspect are the same. Identical SHA-256 checksums mean identical
+content.
 
 **Look at a folder you don't own or don't want to touch**
 

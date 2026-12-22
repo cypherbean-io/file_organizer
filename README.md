@@ -107,6 +107,11 @@ The page shows the whole folder at once:
   to copy or move them to one folder together. Shift-click takes a range, and
   “Select all shown” (`a`) follows the filter and the category. Files whose
   name is already taken there are skipped and named, never overwritten.
+- **Find duplicates** — lists the files of the folder that have the same
+  content, whatever they are called, in groups. “Select extra copies” (`a`)
+  selects all but the oldest of each group, to be moved out of the way
+  together. Only files that share their size with another are read, and it can
+  be stopped at any time and taken up again.
 - **Gallery view** — thumbnails of the whole folder, which makes sorting
   through a directory of images much quicker.
 - **Navigate** — the path is a row of breadcrumbs; “Open folder…” takes a
@@ -160,6 +165,22 @@ created/modified/accessed times, hidden/executable/symlink status.
   after that, you are asked again. Opening, renaming, checksums and deleting
   are refused while files are selected, so that none of them can apply to a
   file you did not mean.
+- **Duplicates are only pointed out.** Files count as duplicates when their
+  SHA-256 checksums are the same, never by name, date or size alone. Looking
+  for them changes no file, and works in read-only mode. Which file of a group
+  to keep is only a suggestion: the oldest, and of the same age the one with
+  the shortest name. In the list of duplicates, the key and the button that
+  select every file leave that one out. When a file was selected while another
+  copy was not, the program looks for that other copy right before it moves
+  the file: should it be gone, changed or on its way elsewhere itself by then,
+  the file is not moved and the batch ends. The page also unselects such files
+  on every reload and every search, and says which. Selecting every copy by
+  hand remains possible. All of this goes by the size and the dates of the
+  files, as does everything remembered about their content; a program that
+  writes to a file without either changing goes unnoticed until the next
+  search. Every search reads the files anew, unless it goes on from one that
+  was stopped. Links, empty files and further names of the same file (hard
+  links) are left out, as removing them would free nothing.
 - **Renames cannot clobber.** The new name is staked out with `link(2)`,
   which fails if the name is taken, before the old one is dropped — so a
   file that appears between the check and the rename is not destroyed. A

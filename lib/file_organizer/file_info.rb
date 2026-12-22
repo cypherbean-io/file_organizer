@@ -50,9 +50,23 @@ module FileOrganizer
 
     # Identifies this version of this file: replacing, resizing or writing to
     # it changes at least one of these, so a detection stored against the key
-    # is still valid while the key is unchanged.
+    # is still valid while the key is unchanged. The name goes in as bytes,
+    # since the same one can arrive in different encodings.
     def content_key
-      [path, @stat.dev, @stat.ino, @stat.size, @stat.mtime.to_r, @stat.ctime.to_r]
+      [path.b, @stat.dev, @stat.ino, @stat.size, @stat.mtime.to_r, @stat.ctime.to_r]
+    end
+
+    # Whether +other+ is this very file with nothing written to it since, under
+    # whatever name. Being renamed may count as a change of status (ctime), so
+    # that one cannot be held against it.
+    def same_content_as?(other)
+      !inode.nil? && inode == other.inode && size == other.size && mtime == other.mtime
+    end
+
+    # What two names of the same file (hard links) have in common, or nil on a
+    # file system that does not number its files.
+    def inode
+      [@stat.dev, @stat.ino] unless @stat.ino.zero?
     end
 
     # True when the extension claims a type the content contradicts.

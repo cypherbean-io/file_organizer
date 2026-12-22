@@ -11,10 +11,17 @@ module FileOrganizer
       # absurd number of them cannot exhaust memory or the page.
       MAX_ENTRIES = 5_000
 
-      # Upper bounds on remembered detections and checksums before the memory
-      # is reset.
+      # How many detections are remembered before that memory is reset.
       MAX_DETECTIONS = 20_000
-      MAX_CHECKSUMS = 2_000
+
+      # How many checksums are remembered before the oldest is forgotten. All
+      # those of one listing have to fit, or looking for duplicates in a full
+      # one would never be done.
+      MAX_CHECKSUMS = MAX_ENTRIES
+
+      # How many ids +copy_stays?+ looks at, since each one takes a look at the
+      # disk. The page sends no more than that.
+      MAX_COPIES = 20
 
       # The answer to "which file does this id mean?". +error+ is :stale when
       # the id was handed out for a folder the session has since left, and
@@ -36,6 +43,7 @@ module FileOrganizer
         @detections = {}
         @checksums = {}
         @hashing = {}
+        @leaving = Hash.new(0)
         @recent_folders = RecentFolders.new
       end
 
@@ -156,7 +164,7 @@ module FileOrganizer
       def checksum(info)
         key = info.content_key
         @lock.synchronize do
-          return [:ok, @checksums[key]] if @checksums.key?(key)
+          return [:ok, recall(key)] if @checksums.key?(key)
           return [:busy, nil] if @hashing.key?(key)
 
           @hashing[key] = true
@@ -169,11 +177,81 @@ module FileOrganizer
         end
         return [:stopped, nil] if digest.nil?
 
-        @lock.synchronize do
-          @checksums.clear if @checksums.size >= MAX_CHECKSUMS
-          @checksums[key] = digest
-        end
+        @lock.synchronize { remember(key, digest) }
         [:ok, digest]
+      end
+
+      # Tells the session that the file it knew as +info+ now has the path
+      # +path+. Its checksum is kept, or a large file would have to be read
+      # again only for having a new name.
+      def renamed(info, path)
+        now = FileInfo.new(path)
+        return unless now.regular? && now.same_content_as?(info)
+
+        @lock.synchronize do
+          digest = @checksums.delete(info.content_key)
+          remember(now.content_key, digest) if digest
+        end
+      rescue SystemCallError
+        nil # gone again already, so there is nothing to remember
+      end
+
+      # Which files of the folder, as it is right now, have the same content —
+      # as far as their checksums are remembered; +pending+ are the files whose
+      # +checksum+ is still needed to tell. No file is read here, so the answer
+      # is quick however large they are. Gives { generation:, pending:
+      # [FileInfo], groups: [[FileInfo]], truncated: }; see Duplicates.groups
+      # for the order.
+      #
+      # With +fresh+, the checksums of these files are forgotten first, so that
+      # all of them are read anew. What a checksum is remembered against is the
+      # size and the dates of a file, and there are ways to write to one that
+      # show in neither.
+      def duplicates(fresh: false)
+        directory, generation = @lock.synchronize { [@directory, @generation] }
+        entries, truncated = Directory.entries(directory, limit: MAX_ENTRIES)
+        candidates = Duplicates.candidates(entries)
+        known = @lock.synchronize do
+          candidates.each { |info| @checksums.delete(info.content_key) } if fresh
+          candidates.to_h { |info| [info, recall(info.content_key)] }
+        end
+        { generation: generation, truncated: truncated,
+          pending: candidates.reject { |info| known[info] },
+          groups: Duplicates.groups(candidates) { |info| known[info] } }
+      end
+
+      # Whether one of the files +ids+ stand for has, at this moment, the same
+      # content as +info+ without being that file under another name. Goes by
+      # remembered checksums: a file that has changed since it was read, or
+      # that never was, is not known to be a copy of anything.
+      #
+      # A file that is leaving does not stay. Asked inside +taking_away+, two
+      # requests cannot each rely on the file the other one moves: either this
+      # one sees that the other file is leaving, or it looks for it only once
+      # it has left.
+      def copy_stays?(info, ids)
+        digest = @lock.synchronize { recall(info.content_key) }
+        return false unless digest && ids.is_a?(Array)
+
+        ids.first(MAX_COPIES).any? do |id|
+          other = find(id)
+          next false if other.nil? || other.path == info.path || (info.inode && info.inode == other.inode)
+
+          next false if @lock.synchronize { @leaving.key?(other.path) }
+
+          @lock.synchronize { recall(FileInfo.new(other.path).content_key) } == digest
+        rescue SystemCallError
+          false
+        end
+      end
+
+      # Runs the block, which is about to move or delete +info+, and counts the
+      # file as leaving until that is done.
+      def taking_away(info)
+        @lock.synchronize { @leaving[info.path] += 1 }
+        yield
+      ensure
+        @lock.synchronize { @leaving.delete(info.path) if (@leaving[info.path] -= 1).zero? }
       end
 
       # Tells long-running work (a checksum of a huge file) to give up: the
@@ -187,6 +265,20 @@ module FileOrganizer
       end
 
       private
+
+      # Makes room for one more checksum. Call with the lock held.
+      def remember(key, digest)
+        @checksums.shift while @checksums.size >= MAX_CHECKSUMS
+        @checksums[key] = digest
+      end
+
+      # A remembered checksum, or nil. What was last asked for is the last to
+      # be forgotten. Call with the lock held.
+      def recall(key)
+        digest = @checksums.delete(key)
+        @checksums[key] = digest if digest
+        digest
+      end
 
       # Type detection reads the head of the file. It is remembered against
       # FileInfo#content_key — which changes whenever the file is replaced,
