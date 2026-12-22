@@ -227,7 +227,9 @@ of rules:
   machine can read: it is handed a private page that redirects to it.
 - **Host and Origin checks** — requests must name our own loopback address
   (which defeats DNS rebinding), and anything the browser labels as
-  cross-origin or cross-site is refused even if it has the key.
+  cross-origin or cross-site, reads included, is refused even if it has the
+  key. The one exception is the page itself, which the browser reaches from
+  the launch page; it holds no information about your files.
 - **A page that can load nothing** — the Content-Security-Policy allows no
   script, style, image, font or connection other than the ones this program
   serves; the page cannot be framed and cannot submit a form anywhere.

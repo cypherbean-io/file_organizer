@@ -239,9 +239,39 @@ class TestGuiAppHostAndOrigin < Minitest::Test
     refute_path_exists file
   end
 
-  def test_reads_are_not_subject_to_the_origin_check
-    response = get("/api/session", headers: { "origin" => "http://evil.example", "sec-fetch-site" => "cross-site" })
+  # The other origins include another port of this machine, which a browser
+  # calls same-site.
+  def test_reads_labelled_as_coming_from_another_origin_are_refused
+    write("keep.txt")
+    file = id("keep.txt")
+    targets = ["/api/session", "/api/files", "/api/file?id=#{file}", "/api/text?id=#{file}",
+               "/api/raw?id=#{file}", "/api/hash?id=#{file}"]
+    labels = [{ "sec-fetch-site" => "cross-site" }, { "sec-fetch-site" => "same-site" },
+              { "sec-fetch-site" => "" }, { "origin" => "http://evil.example" }, { "origin" => "null" },
+              { "origin" => ORIGIN, "sec-fetch-site" => "cross-site" }]
+
+    targets.product(labels).each do |target, headers|
+      response = get(target, headers: headers)
+      assert_equal 403, response.status, [target, headers].inspect
+      assert_includes response.body, "Cross-origin"
+    end
+  end
+
+  # "none" is the person's own doing: a typed address, or a picture opened in
+  # a tab of its own.
+  def test_reads_by_the_page_or_the_person_are_answered
+    [{}, { "sec-fetch-site" => "same-origin" }, { "sec-fetch-site" => "none" },
+     { "origin" => ORIGIN, "sec-fetch-site" => "same-origin" }].each do |headers|
+      assert_equal 200, get("/api/session", headers: headers).status, headers.inspect
+    end
+  end
+
+  # The browser arrives from the launch page, a local file, which it labels
+  # cross-site. The page holds no data; it asks for that itself.
+  def test_the_page_itself_opens_from_the_launch_page
+    response = get("/?t=#{TOKEN}", token: nil, headers: { "sec-fetch-site" => "cross-site" })
     assert_equal 200, response.status
+    assert_equal 403, get("/", token: "wrong", headers: { "sec-fetch-site" => "cross-site" }).status
   end
 end
 
