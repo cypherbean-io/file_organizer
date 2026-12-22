@@ -266,6 +266,98 @@ class TestActionsNewFolder < Minitest::Test
   end
 end
 
+class TestActionsRecentFolders < Minitest::Test
+  include OrganizerTest
+
+  def setup
+    super
+    @source = write("src/report.txt", "payload\n")
+    @first = mkdir("first")
+    @second = mkdir("second")
+    @recent = RecentFolders.new
+    [@first, @second].each { |folder| @recent.add(folder) }
+  end
+
+  def copy(*answers, **options)
+    answering(*answers) { Actions.copy(@source, recent: @recent, **options) }
+  end
+
+  def test_recent_folders_are_listed_with_a_number_each
+    copy("")
+
+    assert_match(/^    1  #{Regexp.escape(@second)}$/, output)
+    assert_match(/^    2  #{Regexp.escape(@first)}$/, output)
+  end
+
+  def test_nothing_is_listed_before_a_folder_was_used
+    @recent = RecentFolders.new
+    copy("")
+
+    refute_includes output, "Recent destinations"
+    refute_includes output, "number"
+  end
+
+  def test_a_number_from_the_list_stands_for_that_folder
+    copy("2", "y")
+
+    assert_includes output, "Copy report.txt to #{@first}? [y/N]"
+    assert_path_exists File.join(@first, "report.txt")
+  end
+
+  def test_a_picked_folder_still_has_to_be_confirmed
+    copy("1", "")
+
+    assert_empty Dir.children(@second)
+  end
+
+  # Only exactly what is shown is a number from the list; "2026" is a
+  # perfectly good name for a folder, and so is "1" when spelled "./1".
+  def test_anything_that_is_not_in_the_list_is_a_folder_name
+    ["0", "3", "2026", "01", "1.", "./1"].each do |name|
+      copy(name, "")
+      assert_includes output, "Create #{File.expand_path(name, path('src'))} and copy", name
+    end
+  end
+
+  def test_a_folder_is_remembered_once_something_went_there
+    copy(path("third"), "y")
+    assert_equal [path("third"), @second, @first], @recent.list
+  end
+
+  def test_a_folder_nothing_went_to_is_not_remembered
+    third = mkdir("third")
+    copy(third, "")
+    copy(File.dirname(@source))
+    write("third/report.txt", "taken\n")
+    copy(third, "no")
+
+    assert_equal [@second, @first], @recent.list
+  end
+
+  def test_the_folder_being_reviewed_is_not_offered
+    @recent.add(File.dirname(@source))
+    copy("")
+
+    refute_includes output, File.dirname(@source)
+  end
+
+  def test_a_dry_run_offers_a_folder_that_is_really_there_again
+    third = mkdir("third")
+    copy(third, "y", dry_run: true)
+    copy(path("imagined"), "y", dry_run: true)
+
+    assert_equal [third, @second, @first], @recent.list
+  end
+
+  def test_recent_folders_are_shown_escaped
+    @recent.add(mkdir("evil\e[2J"))
+    copy("")
+
+    refute_includes output, "\e"
+    assert_includes output, "evil\\x1B[2J"
+  end
+end
+
 class TestActionsFilenameValidation < Minitest::Test
   include OrganizerTest
 

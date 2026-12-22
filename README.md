@@ -68,7 +68,9 @@ folders from the page.
 
 A destination that does not start with `/` or `~` is taken from the directory
 being reviewed: `Taxes` is a folder inside it, wherever the program was
-started from.
+started from. The last six destinations are offered again until the program
+stops: by number in the terminal, as buttons in the page. They are kept in
+memory only, and a picked one is confirmed like any other.
 
 Each key is matched in full: `d` and `delete` both delete, but a word that
 merely starts with an action letter (`done`, `move it later`) is rejected as
@@ -299,6 +301,7 @@ lib/file_organizer/file_info.rb        Filesystem metadata
 lib/file_organizer/directory.rb        Listing and validating directories
 lib/file_organizer/viewer.rb           Open / preview
 lib/file_organizer/operations.rb       Validated rename / copy / move / delete
+lib/file_organizer/recent_folders.rb   The last copy and move destinations
 lib/file_organizer/actions.rb          The prompts and confirmations around them
 lib/file_organizer/metadata/binary.rb        Bounds-checked binary readers
 lib/file_organizer/metadata/exif_parser.rb   Pure-Ruby TIFF/EXIF parser

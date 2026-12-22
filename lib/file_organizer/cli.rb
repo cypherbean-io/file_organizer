@@ -39,6 +39,7 @@ module FileOrganizer
       @gui = false
       @port = 0
       @browser = true
+      @recent_folders = RecentFolders.new
       @directory_arg = parse_options(argv)
     end
 
@@ -339,7 +340,7 @@ module FileOrganizer
 
     def copy_file(info)
       if info.regular?
-        Actions.copy(info.path, dry_run: dry_run?)
+        Actions.copy(info.path, dry_run: dry_run?, recent: @recent_folders)
       else
         Console.say("  Only regular files can be copied.")
       end
@@ -351,7 +352,7 @@ module FileOrganizer
         Console.say("  Only regular files can be moved.")
         return false
       end
-      Actions.move(info.path, dry_run: dry_run?).nil?
+      Actions.move(info.path, dry_run: dry_run?, recent: @recent_folders).nil?
     end
 
     def show_checksum(info)

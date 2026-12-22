@@ -141,6 +141,14 @@ class TestCLISession < Minitest::Test
     assert_path_exists file
   end
 
+  def test_a_folder_one_file_went_to_is_offered_for_the_next
+    write("a.txt")
+    write("b.txt")
+    answering("m", "sorted", "y", "m", "1", "y") { CLI.new([@dir]).run }
+
+    assert_equal %w[a.txt b.txt], Dir.children(path("sorted")).sort
+  end
+
   def test_dry_run_reports_a_delete_without_performing_it
     file = write("keep.txt")
     answering("d", "yes", "q") { CLI.new(["--dry-run", @dir]).run }

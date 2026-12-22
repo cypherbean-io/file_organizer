@@ -1253,3 +1253,61 @@ class TestGuiAppSession < Minitest::Test
     assert_includes err, "a\\x1B]0;PWNED\\x07.txt"
   end
 end
+
+class TestGuiAppRecentFolders < Minitest::Test
+  include GuiAppTest
+
+  def recent
+    json(get("/api/session"))["recentFolders"]
+  end
+
+  def copy_to(destination, extra = {})
+    json(post("/api/copy", { "id" => id("report.txt"), "destination" => destination }.merge(extra)))
+  end
+
+  def setup
+    super
+    write("report.txt", "payload\n")
+    @first = mkdir("first")
+    @second = mkdir("second")
+  end
+
+  def test_none_are_offered_before_one_was_used
+    assert_equal [], recent
+  end
+
+  def test_folders_used_are_in_the_answer_and_in_the_session_latest_first
+    copy_to(@first)
+    result = copy_to(@second)
+
+    assert_equal [@second, @first], result["recentFolders"]
+    assert_equal [@second, @first], recent
+  end
+
+  def test_a_folder_nothing_went_to_is_not_offered
+    write("first/report.txt", "taken\n")
+    assert_equal "conflict", copy_to(@first)["status"]
+    assert_equal "missing", copy_to(path("new"))["status"]
+    assert_equal "ok", copy_to(@dir)["status"]
+
+    assert_equal [], recent
+  end
+
+  def test_they_outlast_a_change_of_folder_except_for_the_one_opened
+    copy_to(@first)
+    copy_to(@second)
+    post("/api/folder", { "path" => @first })
+
+    assert_equal [@second], recent
+  end
+
+  # The page sends a path back as it was shown, so one that had to be escaped
+  # would come back as the name of another folder.
+  def test_a_folder_whose_name_cannot_be_shown_as_it_is_is_not_offered
+    odd = mkdir("evil\e[2J")
+    post("/api/copy", { "id" => id("report.txt"), "destination" => odd })
+    assert_path_exists File.join(odd, "report.txt")
+
+    assert_equal [], recent
+  end
+end

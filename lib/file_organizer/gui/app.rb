@@ -153,6 +153,7 @@ module FileOrganizer
                         "parent" => @session.parent && Console.safe(@session.parent),
                         "subdirectories" => subdirectories.map { |name| directory_entry(name) },
                         "moreSubdirectories" => more,
+                        "recentFolders" => recent_folders,
                         "mode" => @session.mode.to_s,
                         "readOnly" => @session.read_only?,
                         "dryRun" => @session.dry_run?,
@@ -163,6 +164,15 @@ module FileOrganizer
 
       def directory_entry(name)
         { "name" => Console.safe(name), "path" => Console.safe(File.join(@session.directory, name)) }
+      end
+
+      # The page sends one of these back as it was shown, so a path that has to
+      # be escaped to be shown is left out: it would come back as another one.
+      def recent_folders
+        @session.recent_folders.filter_map do |folder|
+          shown = Console.safe(folder)
+          shown if shown.b == folder.b
+        end
       end
 
       def files_payload
@@ -247,9 +257,12 @@ module FileOrganizer
             next failure("Overwriting needs the word 'yes' as confirmation.")
           end
 
-          report(Operations.transfer(info.path, destination, operation,
-                                     overwrite: overwrite, create_folder: request.json["createFolder"] == true,
-                                     dry_run: @session.dry_run?), generation)
+          result = Operations.transfer(info.path, destination, operation,
+                                       overwrite: overwrite, create_folder: request.json["createFolder"] == true,
+                                       dry_run: @session.dry_run?)
+          @session.remember_folder(File.dirname(result.target)) if result.ok? && result.target
+          report(result, generation, "folders" => (result.folders || []).map { |folder| Console.safe(folder) },
+                                     "recentFolders" => recent_folders)
         end
       end
 
@@ -345,13 +358,12 @@ module FileOrganizer
                       status: 409)
       end
 
-      def report(result, generation)
+      def report(result, generation, extra = {})
         Response.json({
                         "status" => result.status.to_s,
                         "message" => Console.safe(result.message),
-                        "id" => result.path && @session.id_for(File.basename(result.path), generation),
-                        "folders" => (result.folders || []).map { |folder| Console.safe(folder) }
-                      })
+                        "id" => result.path && @session.id_for(File.basename(result.path), generation)
+                      }.merge(extra))
       end
 
       def success(message)

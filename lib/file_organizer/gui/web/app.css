@@ -321,6 +321,7 @@ button, input, select { font: inherit; color: inherit; }
   border-color: var(--accent-line);
   color: var(--accent-text);
 }
+.chip svg { width: 13px; height: 13px; flex: none; }
 .chip .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: 0.85; }
 .chip .n { color: var(--text-faint); font-variant-numeric: tabular-nums; }
 

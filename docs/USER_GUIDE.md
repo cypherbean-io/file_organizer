@@ -290,6 +290,10 @@ Things to know:
   folder inside the one you are reviewing.
 - **A folder that doesn't exist yet can be created for you.** File Organizer
   lists every folder it would create and asks first; Enter means no.
+- **Recent destinations** are listed with a number the next time you copy or
+  move something: type `1` for the latest one. The list holds the last six and
+  is forgotten when you quit. (For a folder that is really called `1`, type
+  `./1`.)
 - **Pressing Enter on an empty prompt cancels** a rename, copy, or move.
 - **Subfolders are skipped.** Only the files directly inside the folder are
   reviewed; nothing in subfolders is touched.
@@ -343,7 +347,8 @@ while you work — closing it stops the program.
 - **Actions** — Open, Rename, Copy, Move, and Delete buttons for the selected
   file. Each opens a dialog with the same confirmations as the terminal. If
   the folder you copy or move to doesn't exist yet, a second dialog lists what
-  would be created and asks first.
+  would be created and asks first. Folders you used before, marked with a
+  clock, come first among the one-click choices until you quit.
 - **Reload**, **theme** (light/dark), **keyboard help**, and **Quit**
   buttons sit in the top bar. Use Reload to see files that another program
   added or changed while the page was open.
@@ -460,7 +465,8 @@ ruby bin/file_organizer --gui --mode photo ~/Pictures/Import
 
 Press `g` for the gallery, pick a photo, press `m`, and type the destination
 folder (e.g. `~/Pictures/2026/Holiday`). If it doesn't exist yet, File
-Organizer offers to create it.
+Organizer offers to create it. For the next photo, press `m` and pick the
+folder from the buttons.
 
 **Clean up Downloads**
 
