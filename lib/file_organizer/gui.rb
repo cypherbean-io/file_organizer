@@ -36,7 +36,7 @@ module FileOrganizer
       server.run(app)
       Console.say("GUI stopped.")
     rescue Errno::EADDRINUSE, Errno::EACCES => e
-      abort("file_organizer: could not listen on port #{port}: #{e.message}")
+      abort("file_organizer: could not listen on port #{port}: #{Console.safe(e.message)}")
     ensure
       session&.stop!
       FileUtils.remove_entry(launch_dir, true) if launch_dir

@@ -1126,3 +1126,12 @@ class TestGuiAppSession < Minitest::Test
     assert_includes err, "secret detail"
   end
 end
+
+  # The detail can quote a file name, and it is printed to a terminal.
+  def test_the_detail_of_an_internal_error_is_escaped_for_the_terminal
+    session.define_singleton_method(:listing) { raise "no such file: a\e]0;PWNED\a.txt" }
+    _, err = capture_io { get("/api/files") }
+
+    refute_includes err, "\e"
+    assert_includes err, "a\\x1B]0;PWNED\\x07.txt"
+  end

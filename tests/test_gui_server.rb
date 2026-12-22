@@ -330,6 +330,18 @@ class TestGuiServerHttp < Minitest::Test
     assert_match(/GUI request failed: RuntimeError: boom/, err)
     assert_equal "fine\n", exchange(request("GET", "/ok")).first.body
   end
+
+  def test_the_error_of_a_failing_app_is_escaped_for_the_terminal
+    respond { |_request| raise "boom \e[31m" }
+    socket = connect
+    _, err = capture_io do
+      socket.write(request("GET", "/boom"))
+      assert closed_by_server?(socket)
+    end
+
+    refute_includes err, "\e"
+    assert_includes err, "boom \\x1B[31m"
+  end
 end
 
 class TestGuiServerRequestLimits < Minitest::Test

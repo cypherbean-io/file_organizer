@@ -55,7 +55,7 @@ module FileOrganizer
 
         request.get? ? handle_get(request) : handle_post(request)
       rescue StandardError => e
-        warn("file_organizer: GUI error: #{e.class}: #{e.message}")
+        warn("file_organizer: GUI error: #{e.class}: #{Console.safe(e.message)}")
         Response.json({ "status" => "error", "message" => "The program hit an internal error." }, status: 500)
       end
 

@@ -4,7 +4,8 @@ module FileOrganizer
   # Terminal I/O helpers.
   #
   # Any string whose content comes from the filesystem or from file contents
-  # (file names, metadata tags, text previews) is untrusted and must pass
+  # (file names, metadata tags, text previews — and the messages of system
+  # errors, which quote the path) is untrusted and must pass
   # through +safe+ before being printed, so that embedded control characters
   # cannot rewrite what the terminal shows.
   module Console

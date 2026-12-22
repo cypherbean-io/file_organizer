@@ -63,7 +63,7 @@ module FileOrganizer
       truncated = size > data.bytesize || all_lines.size > PREVIEW_LINES
       [lines, truncated]
     rescue SystemCallError, IOError => e
-      [["(could not read file: #{e.message})"], false]
+      [["(could not read file: #{Console.safe(e.message)})"], false]
     end
   end
 end

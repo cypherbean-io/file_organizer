@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "helper"
+require "minitest/mock"
 
 class TestCLIMenuParsing < Minitest::Test
   include OrganizerTest
@@ -230,5 +231,61 @@ class TestChecksum < Minitest::Test
     assert_includes error.message, "not a regular file"
   ensure
     writer&.close
+  end
+end
+
+# Error messages from the system quote the path, and a file name can hold
+# anything — so they are as untrusted as the name itself.
+class TestCLIErrorMessages < Minitest::Test
+  include OrganizerTest
+
+  HOSTILE = "a\e]0;PWNED\a.txt"
+
+  def assert_escaped(text)
+    refute_includes text, "\e"
+    assert_includes text, "\\x1B"
+  end
+
+  def test_a_failed_checksum_shows_the_name_escaped
+    file = write(HOSTILE)
+    info = FileInfo.new(file)
+    File.unlink(file)
+    answering { CLI.new([@dir]).send(:show_checksum, info) }
+
+    assert_includes output, "Could not compute checksum"
+    assert_escaped output
+  end
+
+  def test_a_failed_preview_shows_the_name_escaped
+    file = write(HOSTILE)
+    info = FileInfo.new(file).tap(&:detection)
+    File.unlink(file)
+    answering { CLI.new([@dir]).send(:view_file, info) }
+
+    assert_includes output, "could not read file"
+    assert_escaped output
+  end
+
+  # The new name cannot hold control characters, but the folder's can.
+  def test_a_file_lost_right_after_its_rename_shows_the_path_escaped
+    info = FileInfo.new(write("dir\e[31m/before.txt"))
+    renamed = path("dir\e[31m/after.txt")
+    unlink = File.method(:unlink)
+    answering("after.txt", "y") do
+      File.stub(:unlink, ->(name) { unlink.call(name) && unlink.call(renamed) }) do
+        CLI.new([@dir]).send(:rename_file, info)
+      end
+    end
+
+    assert_includes output, "Could not re-read the file"
+    assert_escaped output
+  end
+
+  # What a "*" in a folder with a hostile file name turns into.
+  def test_a_rejected_option_is_shown_escaped
+    _, err = capture_io { assert_raises(SystemExit) { CLI.new(["--x\e]0;PWNED\a"]) } }
+
+    assert_includes err, "invalid option"
+    assert_escaped err
   end
 end

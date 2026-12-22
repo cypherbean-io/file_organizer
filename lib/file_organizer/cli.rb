@@ -72,7 +72,7 @@ module FileOrganizer
       abort("Too many arguments.\n#{option_parser}") if rest.size > 1
       rest.first
     rescue OptionParser::ParseError => e
-      abort("#{e.message}\n#{option_parser}")
+      abort("#{Console.safe(e.message)}\n#{option_parser}")
     end
 
     def option_parser
@@ -301,7 +301,7 @@ module FileOrganizer
       new_path = Actions.rename(info.path, dry_run: dry_run?)
       new_path == info.path ? info : FileInfo.new(new_path)
     rescue SystemCallError => e
-      Console.say("  Could not re-read the file after renaming: #{e.message}")
+      Console.say("  Could not re-read the file after renaming: #{Console.safe(e.message)}")
       info
     end
 
@@ -330,7 +330,7 @@ module FileOrganizer
       Console.say("  Computing SHA-256 (may take a moment for large files)…") if info.size > 50 * 1024 * 1024
       Console.field("SHA-256", SafeFile.sha256(info.path))
     rescue SystemCallError, IOError => e
-      Console.say("  Could not compute checksum: #{e.message}")
+      Console.say("  Could not compute checksum: #{Console.safe(e.message)}")
     end
   end
 end

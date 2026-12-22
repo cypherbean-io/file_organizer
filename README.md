@@ -160,8 +160,9 @@ created/modified/accessed times, hidden/executable/symlink status.
   cannot inject commands. On Windows, where `cmd.exe` re-parses its command
   line, a path containing characters it treats as syntax is refused rather
   than quoted and hoped for.
-- **Terminal escape protection** — file names, metadata tags, and text
-  previews are sanitized before display. Control characters (including ESC),
+- **Terminal escape protection** — file names, metadata tags, text
+  previews, and system error messages (which quote the path) are sanitized
+  before display. Control characters (including ESC),
   Unicode format characters (including the bidirectional overrides that turn
   `invoice<RLO>gnp.exe` into an innocent-looking `invoice.png`), and the
   Unicode line and paragraph separators are all replaced with visible
