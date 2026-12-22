@@ -154,7 +154,8 @@ created/modified/accessed times, hidden/executable/symlink status.
   so one that was replaced meanwhile — by a symbolic link, say — is treated
   as what it is now, and one that is gone is skipped.
 - **System and home directories take an explicit `yes`** before their
-  contents are offered up for renaming or deletion.
+  contents are offered up for renaming or deletion — under any drive letter
+  on Windows, and however the name is capitalized.
 - **Subdirectories are never touched** — only regular files and symlinks in
   the directory itself are listed.
 
@@ -182,7 +183,9 @@ created/modified/accessed times, hidden/executable/symlink status.
 - **Executables and launchers are never opened** — the open action is
   disabled for executable content, for files with the executable bit set,
   and for extensions the desktop treats as "run this" (`.desktop`, `.lnk`,
-  `.exe`, `.vbs`, …) whatever their bytes look like. Opening a file whose
+  `.exe`, `.vbs`, …) whatever their bytes look like. Scripts (`.py`, `.sh`,
+  …) are among them on every system, because whether opening one shows it or
+  runs it differs from one to the next. Opening a file whose
   extension disagrees with its content takes an explicit `yes`, because the
   system picks the application from the extension.
 - **Symlinks are never followed.** They are inspected with `lstat`, clearly

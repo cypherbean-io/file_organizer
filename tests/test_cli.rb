@@ -76,9 +76,19 @@ class TestOpenGuards < Minitest::Test
       "x.terminal" => "<?xml version=\"1.0\"?><plist/>\n",
       "x.fileloc" => "<?xml version=\"1.0\"?><plist/>\n",
       "s.settingcontent-ms" => "<PCSettings/>\n",
-      "disk.iso" => "plain\n"
+      "disk.iso" => "plain\n",
+      "applet.jnlp" => "<?xml version=\"1.0\"?><jnlp/>\n"
     }.each { |name, content| refute openable?(name, content), name }
     assert openable?("readme.md", "# hello\n")
+  end
+
+  # An editor on one system, an interpreter on the next: nothing in the
+  # content says which, so a script is refused with or without a #! line.
+  def test_python_and_shell_scripts_are_refused_without_a_shebang
+    %w[tool.py tool.pyc tool.pyo tool.pyw tool.pyz tool.pyzw setup.sh SETUP.SH].each do |name|
+      refute openable?(name, "print('hello')\n"), name
+    end
+    assert FileInfo.new(path("tool.py")).textual?, "it can still be previewed"
   end
 
   def test_a_symlink_is_never_handed_to_the_opener

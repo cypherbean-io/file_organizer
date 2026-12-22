@@ -13,7 +13,8 @@ module FileOrganizer
     # inside happen to look like: Windows programs, scripts the Windows
     # Script Host runs (.js and .jse among them), shortcuts, consoles, help
     # files and disk images that mount and autorun; macOS and Linux launchers,
-    # installers and Terminal settings that carry a command.
+    # installers and Terminal settings that carry a command; and everywhere,
+    # scripts that open in an editor on one system and run on another.
     LAUNCHABLE_EXTENSIONS = %w[
       .exe .com .scr .pif .cpl .msi .msp .msc .bat .cmd .ps1 .psm1 .psd1
       .vbs .vbe .js .jse .wsf .wsh .wsc .sct .hta .reg .scf .lnk .url .chm
@@ -21,6 +22,7 @@ module FileOrganizer
       .searchconnector-ms .xll .iso .img .vhd .vhdx .jar
       .desktop .app .command .tool .terminal .workflow .scpt .fileloc
       .inetloc .webloc .pkg .mpkg .dmg
+      .py .pyc .pyo .pyw .pyz .pyzw .sh .jnlp
     ].map(&:b).freeze
 
     attr_reader :path, :name

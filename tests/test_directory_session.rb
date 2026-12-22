@@ -203,6 +203,33 @@ class TestDirectoryGuarded < Minitest::Test
   def test_a_shared_prefix_is_not_enough
     refute Directory.guarded?("/etcetera")
     refute Directory.guarded?("/usr2/files")
+    refute Directory.guarded?("/private/etcetera")
+    refute Directory.guarded?("C:/Windows.old.photos")
+  end
+
+  # Where /etc and /var really are on macOS.
+  def test_the_macos_locations_of_system_directories_are_guarded
+    ["/private/etc", "/private/etc/ssh", "/private/var/log"].each do |directory|
+      assert Directory.guarded?(directory), directory
+    end
+    refute Directory.guarded?("/private/tmp/photos")
+  end
+
+  def test_windows_system_directories_are_guarded_on_any_drive
+    ["C:/", "d:/", "C:/Windows", "D:/Windows/System32", "C:/Program Files/App",
+     "C:/Program Files (x86)", "C:/ProgramData"].each do |directory|
+      assert Directory.guarded?(directory), directory
+    end
+    refute Directory.guarded?("C:/Users/someone/Pictures")
+    refute Directory.guarded?("D:/Photos")
+  end
+
+  # The default file systems of macOS and Windows ignore case, so there
+  # another spelling is the same directory.
+  def test_case_does_not_hide_a_guarded_directory
+    ["/ETC", "/library/Fonts", "c:/WINDOWS", File.expand_path(Dir.home).upcase].each do |directory|
+      assert Directory.guarded?(directory), directory
+    end
   end
 
   def test_a_name_that_is_not_valid_utf8_can_be_checked

@@ -8,11 +8,14 @@ module FileOrganizer
   # never touched.
   module Directory
     # Directories whose contents are almost never what someone means to
-    # reorganize; pointing at one takes an explicit confirmation first.
-    GUARDED = %w[
-      /bin /boot /dev /etc /lib /lib32 /lib64 /proc /root /sbin /srv /sys
-      /usr /var /Applications /Library /System /Volumes /Windows
-    ].freeze
+    # reorganize; pointing at one takes an explicit confirmation first. In
+    # lower case and without a drive letter, as +guarded_path?+ compares them.
+    # On macOS /etc and /var are links into /private.
+    GUARDED = [
+      *%w[/bin /boot /dev /etc /lib /lib32 /lib64 /proc /root /sbin /srv /sys /usr /var],
+      *%w[/applications /library /system /volumes /private/etc /private/var],
+      *["/windows", "/program files", "/program files (x86)", "/programdata"]
+    ].map(&:b).freeze
 
     module_function
 
@@ -91,11 +94,14 @@ module FileOrganizer
 
     # +path+ is bytes, as are the names it is compared with: a folder name
     # need not be valid UTF-8, and comparing must not raise when it is not.
+    # Case is ignored because the usual file systems of macOS and Windows
+    # ignore it; elsewhere that costs at most one question too many.
     def guarded_path?(path)
-      return true if path == File::SEPARATOR
-      return true if [home, resolve(home)].compact.map(&:b).include?(path)
+      path = path.downcase
+      return true if [home, resolve(home)].compact.map { |own| own.b.downcase }.include?(path)
 
-      GUARDED.any? { |root| path == root || path.start_with?("#{root}/") }
+      path = path.sub(/\A[a-z]:/n, "")
+      path == File::SEPARATOR || GUARDED.any? { |root| path == root || path.start_with?("#{root}/") }
     end
 
     def resolve(path)

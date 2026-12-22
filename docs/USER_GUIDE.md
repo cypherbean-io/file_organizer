@@ -281,7 +281,7 @@ Things to know:
 
 - **Only the actions that make sense are offered.** View appears only for
   text files; copy, move, and hash only for regular files; open never
-  appears for programs or launcher files.
+  appears for programs, scripts, or launcher files.
 - **Keys must match exactly.** `d` or `delete` deletes, but something like
   `done` is rejected as "Unrecognized option" instead of being taken as `d`.
   A typo can't trigger the wrong action.
@@ -388,7 +388,7 @@ These rules apply in both interfaces.
 | Delete | Type the whole word **`yes`**. Anything else cancels. |
 | Overwrite an existing file at the destination | Type **`yes`**, after being told which file would be replaced. |
 | Open a file whose extension doesn't match its content | Type **`yes`** (your system picks the app from the extension, so a disguised file could open in the wrong program). |
-| Review your home folder or a system folder (`/`, `/etc`, `/usr`, `/System`, …) | Type **`yes`**. Not needed with `--read-only`. |
+| Review your home folder or a system folder (`/`, `/etc`, `/usr`, `/System`, `C:/Windows`, …) | Type **`yes`**. Not needed with `--read-only`. |
 
 Other protections, always on:
 
@@ -400,7 +400,9 @@ Other protections, always on:
   file needs a typed `yes`, and is refused outright if the name belongs to a
   folder or a symbolic link.
 - **Programs are never opened.** Open is disabled for executable files and
-  for launcher types (`.exe`, `.lnk`, `.desktop`, `.vbs`, …).
+  for launcher types (`.exe`, `.lnk`, `.desktop`, `.vbs`, …), and for
+  scripts (`.py`, `.sh`, …), which some systems run instead of showing. You
+  can still view or preview a script's text.
 - **Symbolic links are never followed.** They are clearly labelled, and
   deleting one removes only the link, not the file it points to.
 - **New names must be plain names** — no `/`, `\`, or `..` — so a rename
@@ -497,7 +499,7 @@ ruby bin/file_organizer --read-only --gui /some/shared/folder
 | Asked to type `yes` before starting | You pointed it at your home folder or a system folder. Type `yes` if that's really what you want, or pick a more specific folder, or add `--read-only`. |
 | "Could not open the file (no system opener available)" | On Linux, install `xdg-utils`. Or use View (`v`) for text files, or the browser interface's preview. |
 | "Move failed: … copied to …, but the original could not be removed" | You moved the file to another disk from a folder you can't delete from. The copy is complete; the original is still there too. |
-| Open isn't offered for a file | It's a program or launcher file, which File Organizer never opens, or you're in `--read-only` mode. |
+| Open isn't offered for a file | It's a program, script, or launcher file, which File Organizer never opens, or you're in `--read-only` mode. |
 | The browser didn't open | Copy the **Address** line from the terminal into your browser, including the `?t=…` part. |
 | The page says "Not authorized" | The address is from an earlier run (each run gets a new key), or the `?t=…` part is missing. Use the address the terminal printed this time. |
 | `could not listen on port …` | Another program is using that port. Leave out `--port` to let the system pick a free one. |
