@@ -110,7 +110,9 @@ The page lists at most 5,000 entries of a folder — once there are more, it
 says so, and which 5,000 follows the order the filesystem returns them in
 (the terminal has no such cap). A file's content, and its checksum, are
 examined once and remembered until the file changes, so refreshing a large
-folder stays quick.
+folder stays quick. After a rename, move or delete the page updates that one
+entry; changes made by other programs appear when you reload (`R`) or open a
+folder.
 
 Images are sent to the browser at full size — there is no image processing
 in the standard library to make thumbnails with — so a folder of very large

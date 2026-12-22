@@ -340,7 +340,8 @@ while you work — closing it stops the program.
 - **Actions** — Open, Rename, Copy, Move, and Delete buttons for the selected
   file. Each opens a dialog with the same confirmations as the terminal.
 - **Reload**, **theme** (light/dark), **keyboard help**, and **Quit**
-  buttons sit in the top bar.
+  buttons sit in the top bar. Use Reload to see files that another program
+  added or changed while the page was open.
 
 ### Keyboard shortcuts
 

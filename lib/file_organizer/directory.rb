@@ -44,7 +44,7 @@ module FileOrganizer
     # it.
     def entries(directory, limit: nil)
       names, truncated = children(directory, limit: limit)
-      infos = names.filter_map do |name|
+      infos = sort_names(names).filter_map do |name|
         info = FileInfo.new(File.join(directory, name))
         info if info.regular? || info.symlink?
       rescue SystemCallError
@@ -63,12 +63,17 @@ module FileOrganizer
       rescue SystemCallError
         false
       end
-      [found.first(limit), scan_truncated || found.size > limit]
+      [sort_names(found).first(limit), scan_truncated || found.size > limit]
     end
 
-    # Returns [names, truncated?], sorted with a byte-wise key: a file name
-    # that is not valid UTF-8 (which the filesystem happily allows) would make
-    # String#downcase raise. With +limit+, reading stops after that many.
+    # Sorted with a byte-wise key: a file name that is not valid UTF-8 (which
+    # the filesystem happily allows) would make String#downcase raise.
+    def sort_names(names)
+      names.sort_by { |name| [name.b.downcase, name.b] }
+    end
+
+    # Returns [names, truncated?], in the order the filesystem gives them.
+    # With +limit+, reading stops after that many.
     def children(directory, limit: nil)
       names = []
       truncated = false
@@ -79,7 +84,7 @@ module FileOrganizer
         end
         names << name
       end
-      [names.sort_by { |name| [name.b.downcase, name.b] }, truncated]
+      [names, truncated]
     rescue SystemCallError
       [[], false]
     end

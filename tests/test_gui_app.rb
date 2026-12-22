@@ -350,6 +350,30 @@ class TestGuiAppListing < Minitest::Test
     assert_equal "image", summary["media"]
   end
 
+  # After an action the page replaces that one entry of its list with what it
+  # is told about the file, instead of asking for the whole folder again.
+  def test_a_files_details_include_all_that_its_list_entry_has
+    write("notes.txt", "hello\n")
+    write(".hidden", "")
+    write("disguised.pdf", PNG)
+    File.symlink(path("notes.txt"), path("link"))
+    entries = json(get("/api/files"))["files"]
+
+    assert_equal 4, entries.size
+    entries.each do |entry|
+      assert_equal entry, json(get("/api/file?id=#{entry["id"]}")).slice(*entry.keys), entry["name"]
+    end
+  end
+
+  def test_the_id_a_rename_answers_with_is_the_one_the_list_uses
+    write("before.txt")
+    answer = json(post("/api/rename", { "id" => id("before.txt"), "name" => "after.png" }))
+    entry = json(get("/api/files"))["files"].first
+
+    assert_equal entry["id"], answer["id"]
+    assert_equal entry, json(get("/api/file?id=#{answer["id"]}")).slice(*entry.keys)
+  end
+
   def test_text_preview_is_served_for_text_only
     write("notes.txt", "line one\nline \e[31mtwo\n")
     write("pic.png", PNG)
