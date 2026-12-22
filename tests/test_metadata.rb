@@ -59,6 +59,34 @@ class TestPhotoMetadata < Minitest::Test
     assert_operator elapsed, :<, 2.0, "fill-byte run is not bounded"
   end
 
+  # The frame header, which is what gives a JPEG its dimensions.
+  def frame_header(width, height)
+    "\xFF\xC0".b + [11].pack("n") + [8, height, width].pack("Cnn") + ("\x00".b * 4)
+  end
+
+  def test_a_jpeg_frame_header_after_many_segments_is_found
+    segments = ("\xFF\xE2".b + [6].pack("n") + "icc!") * 200
+    file = write("a.jpg", "\xFF\xD8".b + segments + frame_header(640, 480))
+
+    assert_equal "640 × 480 px", Metadata::Photo.extract(file, :jpeg)["Dimensions"]
+  end
+
+  # Regression: markers without a payload are two bytes each, and finding each
+  # one cost a 16 KiB read, so a 1 MB file caused 8 GB of them.
+  def test_a_jpeg_is_given_up_on_after_a_bounded_number_of_markers
+    file = write("a.jpg", "\xFF\xD8".b + ("\xFF\xD0".b * 1_500) + frame_header(640, 480))
+
+    assert_empty Metadata::Photo.extract(file, :jpeg)
+  end
+
+  # Each stretch of junk is within the limit; together they are past it.
+  def test_the_hunt_for_jpeg_markers_is_bounded_per_file_not_per_marker
+    junk = ("A".b * 400 * 1024) + "\xFF\xD0".b
+    file = write("a.jpg", "\xFF\xD8".b + (junk * 3) + frame_header(640, 480))
+
+    assert_empty Metadata::Photo.extract(file, :jpeg)
+  end
+
   def test_svg_values_are_sanitized_before_display
     svg = %(<svg width="10\e[31m" height="20" viewBox="0 0 10 20"></svg>)
     fields = Metadata::Photo.extract(write("a.svg", svg), :svg)
@@ -111,6 +139,43 @@ class TestAudioMetadata < Minitest::Test
     assert_equal "Test Track", fields["Title"]
   end
 
+  # The format allows one comment block; reading every one a file claims to
+  # have meant up to 1 MiB of work for each.
+  def test_only_the_first_flac_comment_block_is_read
+    comments = %w[TITLE=First ARTIST=Second].map do |comment|
+      [0].pack("V") + [1].pack("V") + [comment.bytesize].pack("V") + comment
+    end
+    flac = "fLaC".b + flac_block(4, comments[0]) + flac_block(4, comments[1], last: true)
+
+    assert_equal({ "Title" => "First" }, Metadata::Audio.extract(write("a.flac", flac), :flac))
+  end
+
+  WAVE_FORMAT = "fmt ".b + [16].pack("V") + [1, 1, 8000, 16_000, 2, 16].pack("vvVVvv")
+  AIFF_COMMON = "COMM".b + [18].pack("N") + [1, 8000, 16].pack("s>Ns>") + "\x40\x0B\xFA".b + ("\x00".b * 7)
+
+  def test_wave_and_aiff_details_after_other_chunks_are_found
+    odd = "xxxx\x03\x00\x00\x00abc\x00".b # an odd size is padded to an even one
+    wav = "RIFF\x00\x00\x00\x00WAVE".b + (odd * 50) + WAVE_FORMAT
+    aiff = "FORM\x00\x00\x00\x00AIFF".b + ("xxxx\x00\x00\x00\x03abc\x00".b * 50) + AIFF_COMMON
+
+    assert_equal "8000 Hz", Metadata::Audio.extract(write("a.wav", wav), :wav)["Sample rate"]
+    assert_equal "8000 Hz", Metadata::Audio.extract(write("a.aiff", aiff), :aiff)["Sample rate"]
+  end
+
+  # Regression: an empty chunk is eight bytes (a FLAC block, four), and the
+  # loops had no limit but the size of the file, which a sparse file can
+  # claim to be anything.
+  def test_audio_files_are_given_up_on_after_a_bounded_number_of_chunks
+    empty = "xxxx\x00\x00\x00\x00".b * 1_500
+    wav = "RIFF\x00\x00\x00\x00WAVE".b + empty + WAVE_FORMAT
+    aiff = "FORM\x00\x00\x00\x00AIFF".b + empty + AIFF_COMMON
+    flac = "fLaC".b + (flac_block(1, "") * 1_500) + flac_block(6, "art", last: true)
+
+    assert_empty Metadata::Audio.extract(write("a.wav", wav), :wav)
+    assert_equal ["Codec"], Metadata::Audio.extract(write("a.aiff", aiff), :aiff).keys
+    assert_empty Metadata::Audio.extract(write("a.flac", flac), :flac)
+  end
+
   def test_finds_an_mpeg_frame_after_leading_junk
     frame = [0xFF, 0xFB, 0x90, 0x00].pack("C4")
     mp3 = ("\x00".b * 4096) + frame + ("\x00".b * 1024)
@@ -155,6 +220,53 @@ class TestExifParser < Minitest::Test
   def test_rejects_data_that_is_not_tiff
     assert_empty Metadata::ExifParser.new("not tiff at all").parse
     assert_empty Metadata::ExifParser.new("").parse
+  end
+
+  EXIF_POINTER = 0x8769
+  ISO = 0x8827
+
+  # Little-endian TIFF data whose first directory points at the given EXIF
+  # directories, each a list of [tag, type, count, value-or-offset] entries.
+  # +tail+ follows the last one; the block, if any, is told where it starts.
+  def tiff_with_exif(*directories, tail: "")
+    offset = 8 + directory_size(directories.size)
+    pointers = directories.map do |entries|
+      [EXIF_POINTER, 4, 1, offset].tap { offset += directory_size(entries.size) }
+    end
+    "II*\x00".b + [8].pack("V") + directory(pointers) + directories.map { |entries| directory(entries) }.join + tail
+  end
+
+  def directory_size(entries)
+    2 + (12 * entries) + 4
+  end
+
+  def directory(entries)
+    [entries.size].pack("v") + entries.map { |entry| entry.pack("vvVV") }.join + [0].pack("V")
+  end
+
+  # Regression: 256 pointers, each to a directory of 256 large values, kept
+  # the parser busy for many minutes over a 65 KB file.
+  def test_only_the_first_exif_directory_is_followed
+    taken = [[0x9209, 3, 1, 1]]
+    data = tiff_with_exif(taken, [[ISO, 3, 1, 400]])
+
+    assert_equal({ "Flash" => "fired" }, Metadata::ExifParser.new(data).parse)
+  end
+
+  # A directory may hold a tag once. Decoding every repeat of one that yields
+  # nothing to show was a way to multiply the work.
+  def test_a_repeated_tag_is_decoded_only_once
+    blank = [ISO, 2, 1, 0]
+    data = tiff_with_exif([blank, [ISO, 3, 1, 400]])
+
+    assert_empty Metadata::ExifParser.new(data).parse
+  end
+
+  def test_a_tag_that_claims_thousands_of_values_is_ignored
+    offset = 8 + directory_size(1) + directory_size(1)
+    data = tiff_with_exif([[ISO, 1, 5_000, offset]], tail: "\x01".b * 5_000)
+
+    assert_empty Metadata::ExifParser.new(data).parse
   end
 
   def test_an_offset_past_the_end_of_the_buffer_is_ignored

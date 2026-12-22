@@ -7,7 +7,8 @@ module FileOrganizer
     module Photo
       MAX_METADATA_BYTES = 1 << 20 # 1 MiB cap on any metadata segment
       SCAN_BLOCK_BYTES = 16 * 1024
-      MAX_RESYNC_BYTES = 1 << 20 # cap on hunting for a marker in a corrupt file
+      MAX_RESYNC_BYTES = 1 << 20 # cap, per file, on hunting for markers in a corrupt one
+      MAX_SEGMENTS = 1_000 # far more than any real JPEG has before its image data
 
       MARKER_PREFIX = "\xFF".b.freeze
       NOT_FILL = /[^\xFF]/n.freeze
@@ -40,11 +41,15 @@ module FileOrganizer
       def jpeg(path)
         fields = {}
         exif = nil
+        budget = MAX_RESYNC_BYTES
         SafeFile.open(path) do |io|
           return {} unless io.read(2) == "\xFF\xD8".b
 
-          while (marker = next_marker(io))
-            break if marker == 0xD9 || marker == 0xDA # EOI / start of image data
+          MAX_SEGMENTS.times do
+            marker, skipped = next_marker(io, budget)
+            break if marker.nil? || marker == 0xD9 || marker == 0xDA # EOI / start of image data
+
+            budget -= skipped
             next if marker == 0x01 || (0xD0..0xD8).cover?(marker) # no payload
 
             length = io.read(2)&.unpack1("n")
@@ -186,15 +191,19 @@ module FileOrganizer
 
       # In a well-formed JPEG the next marker sits at the read position. A
       # corrupt or hostile file can make this hunt for one, so the hunt works
-      # over blocks — never a byte at a time — and gives up after
-      # MAX_RESYNC_BYTES rather than walking the whole file. Reading a
-      # multi-gigabyte file with one read(2) per byte is how a single bad
-      # file turns into a hang.
-      def next_marker(io)
+      # over blocks — never a byte at a time — and gives up after +budget+
+      # bytes rather than walking the whole file. Reading a multi-gigabyte file
+      # with one read(2) per byte is how a single bad file turns into a hang.
+      #
+      # Returns [marker, bytes skipped to reach it], or nil. The caller takes
+      # what was skipped off the budget: were every marker to get a fresh one,
+      # a file with enough of them could still have it all read.
+      def next_marker(io, budget)
+        origin = io.pos
         scanned = 0
         seeking_code = false # true once a 0xFF has been seen
 
-        while scanned <= MAX_RESYNC_BYTES
+        while scanned <= budget
           start = io.pos
           block = io.read(SCAN_BLOCK_BYTES)
           return nil if block.nil?
@@ -211,7 +220,7 @@ module FileOrganizer
           end
 
           io.seek(start + code_index + 1, IO::SEEK_SET)
-          return block.getbyte(code_index)
+          return [block.getbyte(code_index), start + code_index - 1 - origin]
         end
         nil
       end

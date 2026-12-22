@@ -182,9 +182,12 @@ created/modified/accessed times, hidden/executable/symlink status.
   outside the directory in play.
 - **Bounded, defensive parsing** — the metadata parsers read only capped
   header/metadata segments (never whole files), bounds-check every offset,
-  cap the hunt for a marker in a corrupt file, and treat corrupt data as
-  "no metadata" rather than crashing. File content is never evaluated or
-  executed.
+  and treat corrupt data as "no metadata" rather than crashing. The work is
+  capped per file as well as per read: at most 1,000 segments, chunks or
+  blocks are looked at, the hunt for markers in a corrupt file has one
+  budget, and each EXIF directory and tag is decoded once — so a small
+  crafted file cannot keep the program busy. File content is never
+  evaluated or executed.
 
 ## Tests
 
