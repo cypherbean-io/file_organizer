@@ -30,6 +30,52 @@ class TestTypeDetector < Minitest::Test
     assert_equal :svg, detect("a.bin", "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>").format
   end
 
+  LE_MARK = "\xFF\xFE".b
+  BE_MARK = "\xFE\xFF".b
+
+  # The little-endian mark is also how an MPEG audio frame may begin.
+  def test_text_with_a_utf16_byte_order_mark_is_text
+    text = "Grüße, 世界 😀\r\nsecond line\r\n"
+    { LE_MARK => "UTF-16LE", BE_MARK => "UTF-16BE" }.each do |mark, encoding|
+      detection = detect("a.mp3", mark + text.encode(encoding).b)
+      assert_equal :text, detection.format, encoding
+      assert_equal "Plain text (UTF-16)", detection.description
+      assert_predicate detection, :textual?
+    end
+    assert TypeDetector.extension_mismatch?(path("a.mp3"), TypeDetector.detect(path("a.mp3")))
+  end
+
+  # The header read stops at a fixed length, in the middle of a character if
+  # need be.
+  def test_utf16_text_cut_inside_a_character_is_still_text
+    text = "a" + "😀" * TypeDetector::HEADER_BYTES
+    assert_equal :text, detect("a.txt", LE_MARK + text.encode("UTF-16LE").b).format
+    assert_equal :text, detect("b.txt", LE_MARK + "odd".encode("UTF-16LE").b + "x").format
+  end
+
+  def test_audio_that_begins_like_a_utf16_mark_is_still_audio
+    silence = "\xFF\xFE\x90\x00".b + ("\x00".b * 400)
+    not_utf16 = "\xFF\xFE\x90\x00".b + ("\x00\xDC".b * 200)
+
+    assert_equal :mp3, detect("a.bin", silence).format
+    assert_equal :mp3, detect("b.bin", not_utf16).format
+  end
+
+  # "BM", four fields of the file header, then the size of the next header.
+  def bmp(header_size)
+    "BM".b + [70, 0, 54, header_size, 5, 4, 1, 24].pack("VVVVl<l<vv") + ("\x00".b * 24)
+  end
+
+  def test_a_bitmap_is_recognised_by_its_header
+    [12, 40, 108, 124].each { |size| assert_equal :bmp, detect("a.bin", bmp(size)).format, size }
+    refute_equal :bmp, detect("a.bin", bmp(41)).format
+  end
+
+  def test_text_beginning_with_bm_is_text
+    assert_equal :text, detect("a.txt", "BMW and Mercedes, compared at some length\n").format
+    assert_equal :json, detect("a.bin", %({"BM": "is in the middle of this one"})).format
+  end
+
   def test_reports_empty_files
     assert_equal :empty, detect("a.bin", "").format
   end
