@@ -7,7 +7,7 @@ module FileOrganizer
   #
   # The GUI's worker threads share one, so the list is only ever looked at or
   # replaced under the lock. The filesystem is asked outside it, so that a
-  # folder on a disk that does not answer cannot hold up the other threads.
+  # folder on a disk that does not answer holds up only whoever asked.
   class RecentFolders
     LIMIT = 6
 

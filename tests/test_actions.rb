@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "helper"
+require "minitest/mock"
 
 class TestActionsRename < Minitest::Test
   include OrganizerTest
@@ -242,6 +243,16 @@ class TestActionsNewFolder < Minitest::Test
     end
     refute_path_exists path("new")
     assert_path_exists @source
+  end
+
+  def test_only_the_folders_that_were_named_are_created
+    mkdir("disk")
+    unmount = ->(prompt) { Dir.rmdir(path("disk")) && prompt.include?("Create") }
+    result = Console.stub(:confirm?, unmount) { answering(path("disk/2026")) { Actions.move(@source) } }
+
+    assert_equal @source, result
+    assert_path_exists @source
+    refute_path_exists path("disk")
   end
 
   def test_a_dry_run_creates_nothing

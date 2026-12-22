@@ -562,20 +562,20 @@ class TestGuiAppWrites < Minitest::Test
     assert_equal "payload\n", File.read(File.join(destination, "report.txt"))
   end
 
-  def test_a_missing_folder_is_created_only_when_asked_with_a_real_true
+  def test_missing_folders_are_created_only_when_each_was_agreed_to
     write("report.txt", "payload\n")
     destination = path("new/2026")
     body = { "id" => id("report.txt"), "destination" => destination }
 
-    [nil, false, "true", 1, "yes"].each do |create|
-      result = json(post("/api/move", create.nil? ? body : body.merge("createFolder" => create)))
+    [nil, false, true, "true", 1, "yes", destination, [], [destination], [path("new")], { path("new") => true }].each do |create|
+      result = json(post("/api/move", create.nil? ? body : body.merge("createFolders" => create)))
       assert_equal "missing", result["status"], create.inspect
       assert_equal "Does not exist: #{destination}", result["message"]
       assert_equal [path("new"), destination], result["folders"]
       refute_path_exists path("new")
     end
 
-    result = json(post("/api/move", body.merge("createFolder" => true)))
+    result = json(post("/api/move", body.merge("createFolders" => [path("new"), destination])))
     assert_equal "ok", result["status"], result["message"]
     assert_equal "payload\n", File.read(File.join(destination, "report.txt"))
   end
@@ -585,11 +585,17 @@ class TestGuiAppWrites < Minitest::Test
     result = json(post("/api/copy", { "id" => id("report.txt"), "destination" => path("a\u202Eb") }))
 
     assert_equal ["#{@dir}/a\\u{202E}b"], result["folders"]
+
+    agreed = json(post("/api/copy", { "id" => id("report.txt"), "destination" => path("a\u202Eb"),
+                                      "createFolders" => result["folders"] }))
+    assert_equal "ok", agreed["status"], agreed["message"]
+    assert_path_exists path("a\u202Eb/report.txt")
   end
 
   def test_a_short_destination_is_inside_the_folder_being_reviewed
     write("report.txt", "payload\n")
-    result = json(post("/api/copy", { "id" => id("report.txt"), "destination" => "Taxes", "createFolder" => true }))
+    result = json(post("/api/copy", { "id" => id("report.txt"), "destination" => "Taxes",
+                                      "createFolders" => [path("Taxes")] }))
 
     assert_equal "ok", result["status"], result["message"]
     assert_equal "payload\n", File.read(path("Taxes/report.txt"))
@@ -658,7 +664,7 @@ class TestGuiAppReadOnly < Minitest::Test
   # The refusal does not depend on the id naming a real file.
   def test_creates_no_folder
     %w[/api/copy /api/move].each do |route|
-      body = { "id" => id("notes.txt"), "destination" => path("new"), "createFolder" => true }
+      body = { "id" => id("notes.txt"), "destination" => path("new"), "createFolders" => [path("new")] }
       assert_equal 403, post(route, body).status, route
     end
     refute_path_exists path("new")
@@ -734,7 +740,8 @@ class TestGuiAppDryRun < Minitest::Test
   end
 
   def test_a_new_folder_is_reported_and_not_created
-    result = json(post("/api/move", { "id" => id("report.txt"), "destination" => path("new"), "createFolder" => true }))
+    result = json(post("/api/move", { "id" => id("report.txt"), "destination" => path("new"),
+                                      "createFolders" => [path("new")] }))
 
     assert_equal "ok", result["status"]
     assert_includes result["message"], "[dry run] would create #{path('new')} and move"
@@ -1202,8 +1209,24 @@ class TestGuiAppSession < Minitest::Test
     assert_equal "general", data["mode"]
     assert_equal VERSION, data["version"]
     assert_equal "/", data["separator"]
-    assert_equal [{ "name" => "evil\\x1B[2J", "path" => "#{@dir}/evil\\x1B[2J" },
-                  { "name" => "sub", "path" => path("sub") }], data["subdirectories"]
+    assert_equal true, data["exactPath"]
+    # "evil\\x1B[2J", as it would be shown, is the name of another folder.
+    assert_equal [{ "name" => "sub", "path" => path("sub") }], data["subdirectories"]
+  end
+
+  # The page can only send back what it was shown. Invalid bytes are shown as
+  # "?", so such a folder would come back as the name of a look-alike — which
+  # the program would then offer to create.
+  def test_folders_whose_path_cannot_be_shown_as_it_is_are_not_offered
+    odd = path("caf\xE9".b)
+    FileUtils.mkdir_p(File.join(odd, "sub", "deeper"))
+    assert_equal [], json(get("/api/session"))["subdirectories"]
+
+    build_app(directory: File.join(odd, "sub"))
+    data = json(get("/api/session"))
+    assert_equal false, data["exactPath"]
+    assert_nil data["parent"]
+    assert_equal [], data["subdirectories"]
   end
 
   def test_session_payload_reports_read_only

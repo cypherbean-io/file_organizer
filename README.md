@@ -66,9 +66,9 @@ folders from the page.
 | `n` / Enter | Next file | — |
 | `q` | Quit | — |
 
-A destination that does not start with `/` or `~` is taken from the directory
-being reviewed: `Taxes` is a folder inside it, wherever the program was
-started from. The last six destinations are offered again until the program
+A destination that is not a full path (`/…`, `~/…`, or `C:\…` on Windows) is
+taken from the directory being reviewed: `Taxes` is a folder inside it,
+wherever the program was started from. The last six destinations are offered again until the program
 stops: by number in the terminal, as buttons in the page. They are kept in
 memory only, and a picked one is confirmed like any other.
 
@@ -155,7 +155,8 @@ created/modified/accessed times, hidden/executable/symlink status.
 - **Folders are only created when agreed to.** A destination that does not
   exist is reported first, and every folder that would have to be created for
   it is named in the `y/N` question, so a mistyped path does not become a tree
-  of folders. If the copy or move then fails or is interrupted, the folders
+  of folders. The answer covers those folders and no others: if more of them
+  are missing by then — a disk was unmounted, say — nothing is created. If the copy or move then fails or is interrupted, the folders
   created for it are removed again — with `rmdir(2)`, which only ever removes
   an empty one.
 - **A failed rename or move is undone.** If the old name cannot be dropped —
@@ -173,8 +174,8 @@ created/modified/accessed times, hidden/executable/symlink status.
   contents are offered up for renaming or deletion — under any drive letter
   on Windows, and however the name is capitalized.
 - **Existing subdirectories are never touched** — only regular files and
-  symlinks in the directory itself are listed. A subdirectory only ever
-  gains a file you copy or move into it.
+  symlinks in the directory itself are listed. Nothing in a subdirectory
+  changes unless you name it as the destination of a copy or move.
 
 ## Security design
 
@@ -207,9 +208,10 @@ created/modified/accessed times, hidden/executable/symlink status.
   extension disagrees with its content takes an explicit `yes`, because the
   system picks the application from the extension.
 - **Symlinks are never followed.** They are inspected with `lstat`, clearly
-  labeled, and deleting one removes only the link. No folder is created
-  through a link that leads nowhere, or in place of a link that appears at its
-  name. Every read is made with
+  labeled, and deleting one removes only the link. The one link that is
+  followed is one you name yourself as (part of) a destination folder; one that
+  leads nowhere is refused, and so is one that turns up where a new folder was
+  to go. Every read is made with
   `O_NOFOLLOW`, and every write is either an `O_NOFOLLOW` open or a
   `rename(2)` — so a link cannot redirect a read or a write to a file
   outside the directory in play.

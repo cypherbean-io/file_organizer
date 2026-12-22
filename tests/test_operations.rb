@@ -649,8 +649,9 @@ class TestOperationsTransfer < Minitest::Test
       assert_path_exists @source
       flushed << file.path if file.stat.directory?
     end
+    agreed = [path("dest/2026"), path("dest/2026/Holiday")]
     result = across_filesystems do
-      on_fsync(look) { Operations.move(@source, path("dest/2026/Holiday"), create_folder: true) }
+      on_fsync(look) { Operations.move(@source, agreed.last, create_folders: agreed) }
     end
 
     assert result.ok?, result.message
@@ -660,7 +661,7 @@ class TestOperationsTransfer < Minitest::Test
 
   def test_a_new_folder_that_cannot_be_flushed_is_dropped_and_the_source_kept
     broken = ->(file) { raise Errno::EIO if file.stat.directory? }
-    result = on_fsync(broken) { Operations.move(@source, path("dest/2026"), create_folder: true) }
+    result = on_fsync(broken) { Operations.move(@source, path("dest/2026"), create_folders: [path("dest/2026")]) }
 
     assert result.error?, result.inspect
     assert_empty Dir.children(@destination)
@@ -914,13 +915,19 @@ class TestOperationsNewFolder < Minitest::Test
     @source = write("src/report.txt", "payload\n")
     @new = path("new")
     @nested = path("new/2026/Holiday")
+    @levels = [@new, path("new/2026"), @nested]
+  end
+
+  # Everything +folder+ takes, as a caller agrees to it.
+  def every_level(folder)
+    { create_folders: Operations.missing_folders(folder) }
   end
 
   def test_a_missing_folder_is_reported_with_every_folder_it_takes
     check = Operations.check_transfer(@source, @nested)
 
     assert check.missing?, check.inspect
-    assert_equal [@new, path("new/2026"), @nested], check.folders
+    assert_equal @levels, check.folders
     assert_equal "Does not exist: #{@nested}", check.message
     refute_path_exists @new
   end
@@ -938,7 +945,7 @@ class TestOperationsNewFolder < Minitest::Test
   end
 
   def test_creates_one_folder_when_asked_to
-    result = Operations.copy(@source, @new, create_folder: true)
+    result = Operations.copy(@source, @new, create_folders: [@new])
 
     assert result.ok?, result.message
     assert_equal "payload\n", File.read(path("new/report.txt"))
@@ -946,23 +953,62 @@ class TestOperationsNewFolder < Minitest::Test
   end
 
   def test_creates_every_level_that_is_missing
-    result = Operations.move(@source, @nested, create_folder: true)
+    result = Operations.move(@source, @nested, create_folders: @levels)
 
     assert result.ok?, result.message
     assert_equal "payload\n", File.read(File.join(@nested, "report.txt"))
     refute_path_exists @source
   end
 
+  # A disk unmounted while the question was open must not have its whole tree
+  # built anew under the empty mount point.
+  def test_a_folder_nobody_agreed_to_is_not_created
+    [[@nested], [path("new/2026"), @nested], [@new], [], [path("other")]].each do |agreed|
+      result = Operations.move(@source, @nested, create_folders: agreed)
+      assert result.missing?, agreed.inspect
+      assert_equal @levels, result.folders
+    end
+    refute_path_exists @new
+    assert_path_exists @source
+  end
+
+  def test_a_folder_agreed_to_that_exists_by_now_is_no_obstacle
+    mkdir("new")
+    assert Operations.move(@source, @nested, create_folders: @levels).ok?
+  end
+
+  def test_an_absurdly_deep_or_long_destination_is_refused_without_listing_it
+    deep = path((["d"] * (Operations::NEW_FOLDERS_MAX + 1)).join("/"))
+    long = path((["d"] * 20_000).join("/"))
+    [deep, long].each do |folder|
+      result = Operations.copy(@source, folder)
+      assert result.error?, result.inspect
+      assert_nil result.folders
+      assert_operator result.message.bytesize, :<, 300
+    end
+    assert_equal ["src"], Dir.children(@dir)
+  end
+
+  # Regression: naming the folder in a message with a character its encoding
+  # does not have raised, and ended the program.
+  def test_an_invalid_name_in_another_encoding_is_an_error_not_an_exception
+    name = "\xE9\\x".dup.force_encoding(Encoding::ISO_8859_1)
+    result = Operations.copy(@source, name)
+
+    assert result.error?, result.inspect
+    assert_includes result.message.b, "Invalid folder name".b
+  end
+
   def test_agreeing_to_a_new_folder_changes_nothing_for_one_that_exists
     existing = write("dest/report.txt", "original\n")
-    result = Operations.copy(@source, path("dest"), create_folder: true)
+    result = Operations.copy(@source, path("dest"), create_folders: [path("dest")])
 
     assert result.conflict?, result.inspect
     assert_equal "original\n", File.read(existing)
   end
 
   def test_a_dry_run_says_which_folder_it_would_create_and_creates_none
-    result = Operations.move(@source, @nested, create_folder: true, dry_run: true)
+    result = Operations.move(@source, @nested, create_folders: @levels, dry_run: true)
 
     assert result.ok?, result.message
     assert_equal "[dry run] would create #{@nested} and move report.txt to #{@nested}/report.txt.", result.message
@@ -972,7 +1018,7 @@ class TestOperationsNewFolder < Minitest::Test
 
   def test_a_folder_inside_a_file_is_refused
     file = write("plain.txt")
-    result = Operations.copy(@source, "#{file}/sub", create_folder: true)
+    result = Operations.copy(@source, "#{file}/sub", create_folders: ["#{file}/sub"])
 
     assert result.error?, result.inspect
     assert_equal "Not a directory: #{file}", result.message
@@ -981,7 +1027,7 @@ class TestOperationsNewFolder < Minitest::Test
   def test_a_folder_inside_one_that_is_not_writable_is_refused
     parent = mkdir("locked")
     result = File.stub(:writable?, ->(name) { name != parent }) do
-      Operations.copy(@source, path("locked/sub/deeper"), create_folder: true)
+      Operations.copy(@source, path("locked/sub/deeper"), **every_level(path("locked/sub/deeper")))
     end
 
     assert result.error?, result.inspect
@@ -992,7 +1038,7 @@ class TestOperationsNewFolder < Minitest::Test
   def test_folder_names_follow_the_rules_for_new_file_names
     ["bell\a", "esc\e[31m", "back\\slash", "csi\u009B31m", "x" * 256].each do |name|
       [name, "fine/#{name}", "#{name}/fine"].each do |folder|
-        result = Operations.copy(@source, path(folder), create_folder: true)
+        result = Operations.copy(@source, path(folder), **every_level(path(folder)))
         assert result.error?, folder.inspect
         assert_includes result.message, "Invalid folder name"
       end
@@ -1005,7 +1051,7 @@ class TestOperationsNewFolder < Minitest::Test
     File.symlink(path("elsewhere"), path("link"))
 
     [path("link"), path("link/sub")].each do |folder|
-      result = Operations.copy(@source, folder, create_folder: true)
+      result = Operations.copy(@source, folder, create_folders: [folder])
       assert result.error?, folder
       assert_includes result.message, "symbolic link"
     end
@@ -1014,7 +1060,7 @@ class TestOperationsNewFolder < Minitest::Test
 
   def test_a_failed_copy_takes_the_new_folders_away_again
     result = IO.stub(:copy_stream, ->(*) { raise Errno::ENOSPC }) do
-      Operations.copy(@source, @nested, create_folder: true)
+      Operations.copy(@source, @nested, create_folders: @levels)
     end
 
     assert result.error?
@@ -1026,7 +1072,7 @@ class TestOperationsNewFolder < Minitest::Test
   def test_an_interrupted_copy_takes_the_new_folders_away_again
     assert_raises(Interrupt) do
       IO.stub(:copy_stream, ->(*) { raise Interrupt }) do
-        Operations.copy(@source, @nested, create_folder: true)
+        Operations.copy(@source, @nested, create_folders: @levels)
       end
     end
     refute_path_exists @new
@@ -1035,7 +1081,7 @@ class TestOperationsNewFolder < Minitest::Test
   def test_folders_made_before_one_that_fails_are_taken_away_again
     mkdir_call = Dir.method(:mkdir)
     failing = ->(name, *rest) { name == @nested ? raise(Errno::ENOSPC, name) : mkdir_call.call(name, *rest) }
-    result = Dir.stub(:mkdir, failing) { Operations.copy(@source, @nested, create_folder: true) }
+    result = Dir.stub(:mkdir, failing) { Operations.copy(@source, @nested, create_folders: @levels) }
 
     assert result.error?, result.inspect
     refute_path_exists @new
@@ -1046,7 +1092,7 @@ class TestOperationsNewFolder < Minitest::Test
       File.binwrite(path("new/other.txt"), "someone else's\n")
       raise Errno::ENOSPC
     end
-    result = IO.stub(:copy_stream, busy) { Operations.copy(@source, @nested, create_folder: true) }
+    result = IO.stub(:copy_stream, busy) { Operations.copy(@source, @nested, create_folders: @levels) }
 
     assert result.error?
     assert_equal ["other.txt"], Dir.children(@new)
@@ -1060,13 +1106,13 @@ class TestOperationsNewFolder < Minitest::Test
       raise Errno::EEXIST, name
     end
     failed = Dir.stub(:mkdir, raced) do
-      IO.stub(:copy_stream, ->(*) { raise Errno::ENOSPC }) { Operations.copy(@source, @new, create_folder: true) }
+      IO.stub(:copy_stream, ->(*) { raise Errno::ENOSPC }) { Operations.copy(@source, @new, create_folders: [@new]) }
     end
     assert failed.error?
     assert File.directory?(@new), "it is not ours to remove"
 
     Dir.rmdir(@new)
-    result = Dir.stub(:mkdir, raced) { Operations.copy(@source, @new, create_folder: true) }
+    result = Dir.stub(:mkdir, raced) { Operations.copy(@source, @new, create_folders: [@new]) }
     assert result.ok?, result.message
   end
 
@@ -1076,7 +1122,7 @@ class TestOperationsNewFolder < Minitest::Test
       File.symlink(outside, name)
       raise Errno::EEXIST, name
     end
-    result = Dir.stub(:mkdir, raced) { Operations.move(@source, @new, create_folder: true) }
+    result = Dir.stub(:mkdir, raced) { Operations.move(@source, @new, create_folders: [@new]) }
 
     assert result.error?, result.inspect
     assert_empty Dir.children(outside)
@@ -1091,7 +1137,7 @@ class TestOperationsNewFolder < Minitest::Test
       mkdir_call.call(name, *rest)
       File.binwrite(File.join(name, "report.txt"), "arrived meanwhile\n")
     end
-    result = Dir.stub(:mkdir, raced) { Operations.move(@source, @new, create_folder: true) }
+    result = Dir.stub(:mkdir, raced) { Operations.move(@source, @new, create_folders: [@new]) }
 
     assert result.error?, result.inspect
     assert_equal "arrived meanwhile\n", File.read(path("new/report.txt"))
@@ -1099,7 +1145,7 @@ class TestOperationsNewFolder < Minitest::Test
   end
 
   def test_a_short_destination_is_inside_the_folder_of_the_file
-    result = Operations.copy(@source, "Taxes/2026", create_folder: true)
+    result = Operations.copy(@source, "Taxes/2026", **every_level(path("src/Taxes/2026")))
 
     assert result.ok?, result.message
     assert_equal "payload\n", File.read(path("src/Taxes/2026/report.txt"))
@@ -1107,8 +1153,8 @@ class TestOperationsNewFolder < Minitest::Test
 
   def test_a_finished_transfer_says_where_the_file_went
     target = path("new/report.txt")
-    assert_equal target, Operations.copy(@source, @new, create_folder: true).target
+    assert_equal target, Operations.copy(@source, @new, create_folders: [@new]).target
     assert_nil Operations.copy(@source, File.dirname(@source)).target, "nothing to do"
-    assert_equal path("src/dest/report.txt"), Operations.move(@source, "dest", create_folder: true).target
+    assert_equal path("src/dest/report.txt"), Operations.move(@source, "dest", create_folders: [path("src/dest")]).target
   end
 end

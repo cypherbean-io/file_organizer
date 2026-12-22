@@ -24,6 +24,12 @@ module FileOrganizer
   module Operations
     FILENAME_MAX_BYTES = 255
 
+    # Every folder that has to be created is named in full to whoever is to
+    # agree to it, which stops making sense — and gets expensive — long before
+    # a path is as long as a request to the GUI can make it.
+    PATH_MAX_BYTES = 4096
+    NEW_FOLDERS_MAX = 32
+
     # A file name that is not valid UTF-8 must not make the validation itself
     # raise, so the checks below are byte-wise. \p{Cc} covers C0, DEL and C1;
     # C0 and DEL are single bytes, C1 is this two-byte sequence in UTF-8.
@@ -50,8 +56,8 @@ module FileOrganizer
         status == :conflict
       end
 
-      # The operation was refused because the destination folder is not there;
-      # retry with create_folder: true to have +folders+ created.
+      # The operation was refused because +folders+ are not there; retry with
+      # create_folders: naming them all to have them created.
       def missing?
         status == :missing
       end
@@ -142,20 +148,28 @@ module FileOrganizer
 
     # A :ready result means the transfer may go ahead; :conflict means a file
     # is already at the target and only overwrite: true lets it be replaced;
-    # :missing means the destination folder is not there and only
-    # create_folder: true lets it be created; :ok means there is nothing to
-    # do; :error says why it is refused.
+    # :missing means the destination folder is not there; :ok means there is
+    # nothing to do; :error says why it is refused.
+    #
+    # +create_folders+ are the folders the user has agreed to have created. It
+    # is a list and not a yes or no because what is missing can change while
+    # the question is open: when a disk is unmounted, a yes to one new folder on
+    # it must not build its whole tree under the empty mount point.
     #
     # A relative destination is taken from the folder the file is in, not from
     # wherever the program was started.
-    def check_transfer(path, destination, overwrite: false, create_folder: false)
+    def check_transfer(path, destination, overwrite: false, create_folders: [])
       return failure(path, "Only regular files can be copied or moved.") unless File.lstat(path).file?
 
       destination_dir = File.expand_path(destination, File.dirname(path))
+      if destination_dir.bytesize > PATH_MAX_BYTES
+        return failure(path, "That destination is too long: at most #{PATH_MAX_BYTES} bytes.")
+      end
+
       folders = missing_folders(destination_dir)
       error = folders.empty? ? destination_error(destination_dir) : new_folder_error(folders)
       return failure(path, error) if error
-      return missing(path, folders) if folders.any? && !create_folder
+      return missing(path, folders) if (folders - create_folders).any?
 
       target = File.join(destination_dir, File.basename(path))
       return ready(path, target, exists: false, folders: folders) if folders.any?
@@ -173,12 +187,12 @@ module FileOrganizer
       ready(path, target, exists: exists)
     rescue SystemCallError => e
       failure(path, "Cannot use that file: #{e.message}")
-    rescue ArgumentError => e # File.expand_path on "~nosuchuser"
+    rescue ArgumentError, EncodingError => e # File.expand_path on "~nosuchuser"
       failure(path, e.message)
     end
 
-    def transfer(path, destination, operation, overwrite: false, create_folder: false, dry_run: false)
-      check = check_transfer(path, destination, overwrite: overwrite, create_folder: create_folder)
+    def transfer(path, destination, operation, overwrite: false, create_folders: [], dry_run: false)
+      check = check_transfer(path, destination, overwrite: overwrite, create_folders: create_folders)
       return check unless check.ready?
       return preview_transfer(path, check, operation) if dry_run
 
@@ -261,11 +275,18 @@ module FileOrganizer
 
     # The folder the first new one goes into has to be usable like any other
     # destination, and the new names have to be ones we would give a file.
+    #
+    # The message is plain ASCII: the name may be in an encoding that has no
+    # character for anything fancier, and joining the two would raise.
     def new_folder_error(folders)
+      if folders.size > NEW_FOLDERS_MAX
+        return "That destination needs #{folders.size} new folders: at most #{NEW_FOLDERS_MAX} are created at once."
+      end
+
       invalid = folders.map { |folder| File.basename(folder) }.find { |name| !valid_filename?(name) }
       if invalid
-        return "Invalid folder name: #{invalid} — no path separators or control characters, " \
-               "and at most #{FILENAME_MAX_BYTES} bytes."
+        return "Invalid folder name (no path separators or control characters, " \
+               "at most #{FILENAME_MAX_BYTES} bytes): #{invalid}"
       end
 
       destination_error(File.dirname(folders.first))

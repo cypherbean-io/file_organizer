@@ -62,7 +62,7 @@ module FileOrganizer
       return path unless confirm_transfer(path, check, operation)
 
       result = Operations.transfer(path, input, operation, overwrite: check.conflict?,
-                                                           create_folder: check.missing?, dry_run: dry_run)
+                                                           create_folders: check.folders || [], dry_run: dry_run)
       recent.add(File.dirname(result.target)) if result.ok? && result.target
       finish(result)
     end
