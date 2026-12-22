@@ -349,6 +349,37 @@ button, input, select { font: inherit; color: inherit; }
   color: var(--accent-text);
 }
 
+.tickbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding: 0 12px 10px;
+}
+.tickbar .break { flex-basis: 100%; }
+.tickbar .ticked { flex: 1; font-size: 12px; font-weight: 600; color: var(--accent-text); }
+.btn.small { height: 26px; padding: 0 8px; gap: 5px; border-radius: 8px; font-size: 11.5px; }
+.btn.small svg { width: 13px; height: 13px; }
+
+/* The box that selects a file, in the list and in the gallery. Its reach goes a
+   little past its edge, since a near miss would open the file instead. */
+.tick {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border: 1.5px solid var(--text-faint);
+  border-radius: 5px;
+  background: var(--panel);
+  color: transparent;
+}
+.tick::after { content: ""; position: absolute; inset: -8px; }
+.tick svg { width: 12px; height: 12px; stroke-width: 3; }
+.tick:hover { border-color: var(--accent); }
+.tick.none { visibility: hidden; }
+[data-ticked="true"] .tick { background: var(--accent); border-color: var(--accent); color: #fff; }
+
 .filelist {
   flex: 1 1 auto;
   min-height: 0;
@@ -371,6 +402,7 @@ button, input, select { font: inherit; color: inherit; }
   content-visibility: auto;
   contain-intrinsic-size: auto 35.5px;
 }
+.row.withtick { grid-template-columns: 17px 26px minmax(0, 1fr); }
 .row + .row { margin-top: 2px; }
 .row:hover { background: var(--hover); }
 .row[aria-selected="true"] {
@@ -681,6 +713,9 @@ button, input, select { font: inherit; color: inherit; }
   content-visibility: auto;
   contain-intrinsic-size: auto 237px;
 }
+.tile { position: relative; }
+.tile .tick { position: absolute; top: 9px; left: 9px; z-index: 1; width: 20px; height: 20px; }
+.tile[data-ticked="true"] { border-color: var(--accent); }
 .tile:hover { border-color: var(--accent-line); transform: translateY(-2px); }
 .tile[aria-selected="true"] { border-color: var(--accent); box-shadow: var(--ring); }
 .tile .thumb {
@@ -766,6 +801,20 @@ dialog::backdrop {
 .sheet-body .hint { font-size: 11.5px; color: var(--text-faint); }
 .sheet-body .folders { font-family: var(--mono); font-size: 12px; max-height: 160px; overflow-y: auto; }
 .sheet-body .folders li { padding: 3px 0; overflow-wrap: anywhere; }
+.sheet-body .names {
+  max-height: 132px;
+  overflow-y: auto;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel-2);
+  font-size: 12.5px;
+}
+.sheet-body .names li { padding: 2px 0; overflow-wrap: anywhere; }
+.sheet-body progress { width: 100%; height: 8px; accent-color: var(--accent); }
+.sheet-body .current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#progress-title:focus { outline: none; }
+#progress-note { min-height: 1.4em; }
 .sheet-body .warnbox {
   display: flex;
   gap: 10px;
