@@ -103,12 +103,16 @@ The page shows the whole folder at once:
   or audio metadata for images and audio, and SHA-256 on request.
 - **Act** — open, rename, copy, move and delete, with the same rules and
   confirmations as the terminal interface.
+- **Select several files** — tick their boxes, in the list or in the gallery,
+  to copy or move them to one folder together. Shift-click takes a range, and
+  “Select all shown” (`a`) follows the filter and the category. Files whose
+  name is already taken there are skipped and named, never overwritten.
 - **Gallery view** — thumbnails of the whole folder, which makes sorting
   through a directory of images much quicker.
 - **Navigate** — the path is a row of breadcrumbs; “Open folder…” takes a
   path and offers the parent and subfolders as one-click choices.
 - **Keyboard** — `↑`/`↓` or `j`/`k` to move, `o` `r` `c` `m` `d` `h` for the
-  actions, `/` to filter, `g` for gallery, `R` to reload, `T` for the theme,
+  actions, `x` to select the file and `a` every file shown, `/` to filter, `g` for gallery, `R` to reload, `T` for the theme,
   `?` for the list. Dark and light themes follow the system and can be
   toggled.
 
@@ -147,6 +151,15 @@ created/modified/accessed times, hidden/executable/symlink status.
 - **Nothing is overwritten silently.** An existing file at the destination
   has to be confirmed by name; an existing *symbolic link* or *directory* at
   that name is refused outright rather than confirmed.
+- **Several files at once are several single ones.** The GUI sends each
+  selected file as a request of its own, so every one of them passes the same
+  checks as if it had been moved or copied alone. The files are listed before
+  it starts. It never sends the confirmation to overwrite with them: a file
+  whose name is taken stays where it is and is named afterwards. Agreeing to
+  new folders holds until the first file is there; if they are missing again
+  after that, you are asked again. Opening, renaming, checksums and deleting
+  are refused while files are selected, so that none of them can apply to a
+  file you did not mean.
 - **Renames cannot clobber.** The new name is staked out with `link(2)`,
   which fails if the name is taken, before the old one is dropped — so a
   file that appears between the check and the rename is not destroyed. A
@@ -156,9 +169,9 @@ created/modified/accessed times, hidden/executable/symlink status.
   exist is reported first, and every folder that would have to be created for
   it is named in the `y/N` question, so a mistyped path does not become a tree
   of folders. The answer covers those folders and no others: if more of them
-  are missing by then — a disk was unmounted, say — nothing is created. If the copy or move then fails or is interrupted, the folders
-  created for it are removed again — with `rmdir(2)`, which only ever removes
-  an empty one.
+  are missing by then — a disk was unmounted, say — nothing is created. If the
+  copy or move then fails or is interrupted, the folders created for it are
+  removed again — with `rmdir(2)`, which only ever removes an empty one.
 - **A failed rename or move is undone.** If the old name cannot be dropped —
   in a folder you may not remove files from, say — the new one is taken
   back, so the file is not left with two names. If even that fails, or if a

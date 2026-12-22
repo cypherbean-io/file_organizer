@@ -1334,3 +1334,89 @@ class TestGuiAppRecentFolders < Minitest::Test
     assert_equal [], recent
   end
 end
+
+# The page moves or copies several files with one request for each, and counts
+# what became of them from the answers.
+class TestGuiAppSeveralFiles < Minitest::Test
+  include GuiAppTest
+
+  def transfer(operation, name, destination, extra = {})
+    json(post("/api/#{operation}", { "id" => id(name), "destination" => destination }.merge(extra)))
+  end
+
+  def test_an_answer_says_whether_the_file_went_anywhere
+    write("a.txt")
+    write("b.txt")
+    destination = mkdir("dest")
+
+    assert_equal true, transfer("copy", "a.txt", destination)["transferred"]
+    assert_equal true, transfer("move", "b.txt", destination)["transferred"]
+  end
+
+  def test_nothing_to_do_and_every_refusal_say_that_it_did_not
+    write("a.txt")
+    write("dest/a.txt", "taken\n")
+
+    { @dir => "ok", path("dest") => "conflict", path("new") => "missing", path("a.txt") => "error" }.each do |to, status|
+      result = transfer("move", "a.txt", to)
+      assert_equal status, result["status"], to
+      assert_equal false, result["transferred"], to
+    end
+    assert_path_exists path("a.txt")
+  end
+
+  def test_a_dry_run_says_what_would_have_gone
+    build_app(dry_run: true)
+    write("a.txt")
+    result = transfer("move", "a.txt", mkdir("dest"))
+
+    assert_equal true, result["transferred"]
+    assert_path_exists path("a.txt")
+  end
+
+  # File.identical? follows links, so a link to the very file being moved
+  # counted as the file being there already.
+  def test_a_link_to_the_file_at_the_destination_is_refused
+    write("a.txt")
+    File.symlink(path("a.txt"), File.join(mkdir("dest"), "a.txt"))
+
+    %w[copy move].each do |operation|
+      result = transfer(operation, "a.txt", path("dest"))
+      assert_equal "error", result["status"], operation
+      assert_includes result["message"], "symbolic link"
+    end
+    assert_path_exists path("a.txt")
+  end
+
+  # The page sends the agreement to new folders until the first file is there.
+  # Should the folder then go missing, that is a new question.
+  def test_a_batch_into_a_new_folder_agrees_once_and_leaves_what_cannot_go
+    %w[a.txt b.txt gone.txt taken.txt].each { |name| write(name, "#{name}\n") }
+    ids = %w[a.txt b.txt gone.txt taken.txt].to_h { |name| [name, id(name)] }
+    folder = path("new/2026")
+    agreed = json(post("/api/move", { "id" => ids["a.txt"], "destination" => folder }))["folders"]
+    File.unlink(path("gone.txt"))
+
+    statuses = ids.map do |name, file|
+      write("new/2026/taken.txt", "already here\n") if name == "taken.txt"
+      result = json(post("/api/move", { "id" => file, "destination" => folder, "createFolders" => agreed }))
+      agreed = [] if result["transferred"]
+      result["status"]
+    end
+
+    assert_equal %w[ok ok error conflict], statuses
+    assert_equal %w[a.txt b.txt taken.txt], Dir.children(folder).sort
+    assert_equal "already here\n", File.read(File.join(folder, "taken.txt"))
+    assert_equal "taken.txt\n", File.read(path("taken.txt"))
+  end
+
+  def test_a_dry_run_of_a_batch_into_a_new_folder_needs_no_second_agreement
+    build_app(dry_run: true)
+    %w[a.txt b.txt].each do |name|
+      write(name)
+      result = transfer("move", name, path("new"), "createFolders" => [path("new")])
+      assert_equal "ok", result["status"], result["message"]
+    end
+    refute_path_exists path("new")
+  end
+end

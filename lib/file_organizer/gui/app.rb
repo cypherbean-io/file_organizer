@@ -268,8 +268,11 @@ module FileOrganizer
           result = Operations.transfer(info.path, destination, operation,
                                        overwrite: overwrite, dry_run: @session.dry_run?,
                                        create_folders: agreed_folders(request, info.path, destination))
-          @session.remember_folder(File.dirname(result.target)) if result.ok? && result.target
-          report(result, generation, "folders" => (result.folders || []).map { |folder| Console.safe(folder) },
+          # A file that was there already is no error, but it went nowhere.
+          transferred = result.ok? && !result.target.nil?
+          @session.remember_folder(File.dirname(result.target)) if transferred
+          report(result, generation, "transferred" => transferred,
+                                     "folders" => (result.folders || []).map { |folder| Console.safe(folder) },
                                      "recentFolders" => recent_folders)
         end
       end

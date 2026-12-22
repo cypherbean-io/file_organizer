@@ -349,9 +349,36 @@ while you work — closing it stops the program.
   the folder you copy or move to doesn't exist yet, a second dialog lists what
   would be created and asks first. Folders you used before, marked with a
   clock, come first among the one-click choices until you quit.
+- **Selecting several files** — see [below](#selecting-several-files).
 - **Reload**, **theme** (light/dark), **keyboard help**, and **Quit**
   buttons sit in the top bar. Use Reload to see files that another program
   added or changed while the page was open.
+
+### Selecting several files
+
+To copy or move several files to one folder together:
+
+1. Tick the box beside each file, in the list or on its gallery tile.
+   Shift-click a second box to take everything between the two. **Select all
+   shown** (or `a`) follows the filter and the category, so clicking
+   **Images** and pressing `a` selects every image.
+2. Click **Copy to…** or **Move to…** above the list, or press `c` or `m`.
+3. Check the list of files, choose the folder, and confirm.
+
+Good to know:
+
+- Files you selected stay selected when a filter hides them. The dialog says
+  how many of them you can't see.
+- If the folder already has a file of the same name, yours is **skipped**,
+  not replaced. Files that were skipped or failed are listed at the end and
+  stay selected. To replace one, clear the selection and move it on its own.
+- **Stop** (or `Esc`) ends it after the current file. Files that were already
+  moved stay moved.
+- Open, Rename, Checksum and Delete work on one file at a time, so they are
+  switched off until you clear the selection.
+- Symbolic links can't be copied or moved, so they have no box. With
+  `--read-only` there are no boxes at all. Opening another folder clears the
+  selection.
 
 ### Keyboard shortcuts
 
@@ -362,15 +389,17 @@ Press `?` on the page at any time to see these.
 | `↑` / `↓` or `k` / `j` | Previous / next file |
 | `o` | Open with the default application |
 | `r` | Rename |
-| `c` | Copy to another folder |
-| `m` | Move to another folder |
+| `c` | Copy to another folder (every selected file, if there are any) |
+| `m` | Move to another folder (every selected file, if there are any) |
 | `d` | Delete (needs a typed confirmation) |
+| `x` | Select or unselect this file |
+| `a` | Select every file shown |
 | `h` | SHA-256 checksum |
 | `g` | Switch between detail and gallery view |
 | `/` | Filter by name |
 | `R` (Shift-R) | Reload the folder |
 | `T` | Switch light / dark theme |
-| `Esc` | Close a dialog, or clear the filter |
+| `Esc` | Close a dialog, clear the filter, or clear the selection |
 
 ### Limits
 
@@ -397,6 +426,7 @@ These rules apply in both interfaces.
 | --- | --- |
 | Rename, copy, move | Answer `y`. The default is **No** — Enter, any other answer, or closing the input all cancel. |
 | Create a folder to copy or move into | Answer `y`, after being shown every folder that would be created. In the browser, click **Create and copy** or **Create and move**. |
+| Copy or move several files (browser) | Click **Copy** or **Move** once for all of them, after being shown the list. New folders are asked about once. Files are never replaced this way. |
 | Delete | Type the whole word **`yes`**. Anything else cancels. |
 | Overwrite an existing file at the destination | Type **`yes`**, after being told which file would be replaced. |
 | Open a file whose extension doesn't match its content | Type **`yes`** (your system picks the app from the extension, so a disguised file could open in the wrong program). |
@@ -463,10 +493,10 @@ If you give both options, `--read-only` wins.
 ruby bin/file_organizer --gui --mode photo ~/Pictures/Import
 ```
 
-Press `g` for the gallery, pick a photo, press `m`, and type the destination
-folder (e.g. `~/Pictures/2026/Holiday`). If it doesn't exist yet, File
-Organizer offers to create it. For the next photo, press `m` and pick the
-folder from the buttons.
+Press `g` for the gallery, tick the photos that belong together, press `m`,
+and type the destination folder (e.g. `~/Pictures/2026/Holiday`). If it
+doesn't exist yet, File Organizer offers to create it. For the next photos,
+press `m` and pick the folder from the buttons.
 
 **Clean up Downloads**
 
@@ -478,6 +508,9 @@ Step through with Enter, press `d` (then type `yes`) for anything you no
 longer need, and `m` for anything worth keeping. Watch for the extension
 **Warning** line — a file whose name doesn't match its content deserves a
 second look before you open it.
+
+To move a whole kind of file at once, use the browser interface (`--gui`):
+click a category such as **Images**, press `a` to select them all, then `m`.
 
 **Fix up music tags before renaming**
 

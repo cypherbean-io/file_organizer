@@ -175,7 +175,20 @@
       </div>
     </div>
 
-    <ul class="filelist" id="filelist" role="listbox" aria-label="Files" tabindex="0"></ul>
+    <div class="tickbar" id="tickbar" hidden>
+      <span class="ticked" id="ticked" aria-live="polite" hidden></span>
+      <button type="button" class="btn small ghost" id="tick-none" title="Clear the selection (Esc)" hidden>Clear</button>
+      <span class="break" hidden></span>
+      <button type="button" class="btn small" id="tick-all" title="Select every file shown (a)">Select all shown</button>
+      <button type="button" class="btn small" id="ticked-copy" title="Copy the selected files to another folder (c)">
+        <svg aria-hidden="true"><use href="#i-copy"/></svg>Copy to…
+      </button>
+      <button type="button" class="btn small" id="ticked-move" title="Move the selected files to another folder (m)">
+        <svg aria-hidden="true"><use href="#i-move"/></svg>Move to…
+      </button>
+    </div>
+
+    <ul class="filelist" id="filelist" role="listbox" aria-label="Files" aria-multiselectable="true" tabindex="0"></ul>
     <footer class="sidebar-foot" id="counts"></footer>
   </aside>
 
@@ -217,7 +230,7 @@
 <dialog id="dialog" aria-labelledby="dialog-title">
   <div class="sheet">
     <header class="sheet-head">
-      <h2 id="dialog-title"></h2>
+      <h2 id="dialog-title" tabindex="-1"></h2>
       <button type="button" class="btn icon ghost" id="dialog-close" aria-label="Close">
         <svg aria-hidden="true"><use href="#i-close"/></svg>
       </button>
@@ -226,6 +239,22 @@
     <footer class="sheet-foot">
       <button type="button" class="btn" id="dialog-cancel">Cancel</button>
       <button type="button" class="btn primary" id="dialog-confirm">Confirm</button>
+    </footer>
+  </div>
+</dialog>
+
+<dialog id="progress" aria-labelledby="progress-title">
+  <div class="sheet">
+    <header class="sheet-head">
+      <h2 id="progress-title" tabindex="-1"></h2>
+    </header>
+    <div class="sheet-body">
+      <progress id="progress-bar" value="0" max="1"></progress>
+      <p class="current" id="progress-name"></p>
+      <p class="hint" id="progress-note"></p>
+    </div>
+    <footer class="sheet-foot">
+      <button type="button" class="btn" id="progress-stop">Stop</button>
     </footer>
   </div>
 </dialog>
@@ -243,15 +272,17 @@
         <dt><kbd>↑</kbd><kbd>↓</kbd> / <kbd>j</kbd><kbd>k</kbd></dt><dd>Previous / next file</dd>
         <dt><kbd>o</kbd></dt><dd>Open with the system default application</dd>
         <dt><kbd>r</kbd></dt><dd>Rename</dd>
-        <dt><kbd>c</kbd></dt><dd>Copy to another folder</dd>
-        <dt><kbd>m</kbd></dt><dd>Move to another folder</dd>
+        <dt><kbd>c</kbd></dt><dd>Copy to another folder — every selected file, if there are any</dd>
+        <dt><kbd>m</kbd></dt><dd>Move to another folder — every selected file, if there are any</dd>
+        <dt><kbd>x</kbd></dt><dd>Select or unselect this file</dd>
+        <dt><kbd>a</kbd></dt><dd>Select every file shown</dd>
         <dt><kbd>d</kbd></dt><dd>Delete (needs a typed confirmation)</dd>
         <dt><kbd>h</kbd></dt><dd>SHA-256 checksum</dd>
         <dt><kbd>g</kbd></dt><dd>Switch between detail and gallery view</dd>
         <dt><kbd>/</kbd></dt><dd>Filter by name</dd>
         <dt><kbd>R</kbd></dt><dd>Reload the folder</dd>
         <dt><kbd>T</kbd></dt><dd>Switch light / dark</dd>
-        <dt><kbd>Esc</kbd></dt><dd>Close a dialog, or clear the filter</dd>
+        <dt><kbd>Esc</kbd></dt><dd>Close a dialog, clear the filter, or clear the selection</dd>
       </dl>
       <p class="note">
         <svg aria-hidden="true"><use href="#i-key"/></svg>
