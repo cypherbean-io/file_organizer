@@ -498,7 +498,7 @@ ruby bin/file_organizer --read-only --gui /some/shared/folder
 | "No files found" | The folder has no files directly inside it (subfolders aren't scanned), or none match the chosen `--mode`. |
 | Asked to type `yes` before starting | You pointed it at your home folder or a system folder. Type `yes` if that's really what you want, or pick a more specific folder, or add `--read-only`. |
 | "Could not open the file (no system opener available)" | On Linux, install `xdg-utils`. Or use View (`v`) for text files, or the browser interface's preview. |
-| "Move failed: … copied to …, but the original could not be removed" | You moved the file to another disk from a folder you can't delete from. The copy is complete; the original is still there too. |
+| "Move failed: … copied to …, but the original could not be removed" | You moved the file to another disk, but it can't be deleted from its old folder, or the other disk reported a problem. Your original is still there; check the copy before deleting it yourself. |
 | Open isn't offered for a file | It's a program, script, or launcher file, which File Organizer never opens, or you're in `--read-only` mode. |
 | The browser didn't open | Copy the **Address** line from the terminal into your browser, including the `?t=…` part. |
 | The page says "Not authorized" | The address is from an earlier run (each run gets a new key), or the `?t=…` part is missing. Use the address the terminal printed this time. |

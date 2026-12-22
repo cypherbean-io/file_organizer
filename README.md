@@ -148,7 +148,8 @@ created/modified/accessed times, hidden/executable/symlink status.
   in a folder you may not remove files from, say — the new one is taken
   back, so the file is not left with two names. If even that fails, or if a
   move to another disk has made its copy but cannot remove the original, the
-  message says that both are there.
+  message says that both are there. Such a move writes the copy through to
+  the disk before the original is removed, so a power cut cannot take both.
 - **Details are read again before they are relied on.** The terminal
   interface looks at a file afresh when it comes up and before every action,
   so one that was replaced meanwhile — by a symbolic link, say — is treated
