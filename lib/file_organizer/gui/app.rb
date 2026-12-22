@@ -265,7 +265,9 @@ module FileOrganizer
                                     "not from the content.")
           end
           next success("[dry run] would hand the file to the system default application.") if @session.dry_run?
-          next success("Opened with the system default application.") if Viewer.open_with_default_app(info.path)
+          if Viewer.open_with_default_app(info.path, wait: false)
+            next success("Opened with the system default application.")
+          end
 
           failure("Could not open the file (no system opener available).")
         end

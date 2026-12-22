@@ -2,6 +2,8 @@
 
 require_relative "helper"
 require_relative "../lib/file_organizer/gui"
+require "minitest/mock"
+require "socket"
 
 # Pointing the browser at the GUI must not put the session key where other
 # users can read it.
@@ -26,6 +28,51 @@ class TestGuiLaunch < Minitest::Test
     assert_includes output, "Opening your browser"
   ensure
     FileUtils.remove_entry(launch_dir) if launch_dir && File.directory?(launch_dir)
+  end
+
+  # Regression: the server only started answering once the launcher returned,
+  # which on some desktops is when the browser is closed again.
+  def test_the_page_is_served_while_the_browser_is_still_being_launched
+    launching = Queue.new
+    launched = Queue.new
+    gui = nil
+    Viewer.stub(:open_in_browser, ->(page) { launching << page; launched.pop; true }) do
+      gui = Thread.new do
+        answering { Gui.start(directory: @dir) }
+      rescue Interrupt # what Ctrl-C raises in the thread running the server
+        :interrupted
+      end
+      page = launching.pop(timeout: 10)
+      host, target = File.read(page).match(%r{url=http://([^/]+)(/[^"]*)}).captures
+
+      assert_match(%r{\AHTTP/1\.1 200 }, first_line_from(host, target))
+      launched << true
+      gui.raise(Interrupt)
+      assert gui.join(10), "the GUI did not stop"
+      refute_path_exists File.dirname(page), "the page with the key is removed on exit"
+    end
+  ensure
+    launched << true
+    gui&.kill
+  end
+
+  def first_line_from(host, target)
+    socket = TCPSocket.new(*host.split(":"))
+    socket.write("GET #{target} HTTP/1.1\r\nHost: #{host}\r\nConnection: close\r\n\r\n")
+    socket.wait_readable(5) ? socket.gets : "no answer"
+  ensure
+    socket&.close
+  end
+
+  def test_a_launch_page_that_cannot_be_written_leaves_the_address_to_the_user
+    session = Gui::Session.new(@dir)
+    launch_dir = Dir.stub(:mktmpdir, ->(*) { raise Errno::ENOSPC }) do
+      answering { Gui.announce(session, URL, true) }
+    end
+
+    assert_nil launch_dir
+    assert_includes output, URL
+    assert_includes output, "No browser could be launched"
   end
 
   def test_no_page_is_written_when_no_browser_is_wanted

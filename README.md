@@ -252,6 +252,11 @@ of rules:
 - **Bounded requests** — request lines, headers, bodies and connection
   lifetimes are all capped, and a single event loop hands sockets to workers
   only when a request is actually arriving on them.
+- **Launchers are not waited for** — the browser, and any application a file
+  is opened with, is started in a process group of its own and given two
+  seconds to report a failure. One that is still running by then counts as
+  opened: it neither holds up the page nor is stopped by Ctrl-C in the
+  terminal.
 
 ## Project layout
 

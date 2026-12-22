@@ -61,15 +61,18 @@ module GuiAppTest
   end
 
   # Replaces the system opener for the duration of the block, so no test ever
-  # launches a real application. Yields the list of paths it was handed.
+  # launches a real application. Yields the list of paths it was handed, and
+  # the list of options that came with them.
   def stub_opener(result = true)
     calls = []
+    options_given = []
     original = Viewer.method(:open_with_default_app)
-    replace_opener do |file|
+    replace_opener do |file, **options|
       calls << file
+      options_given << options
       result
     end
-    yield calls
+    yield calls, options_given
   ensure
     replace_opener(original) if original
   end
@@ -681,6 +684,16 @@ class TestGuiAppOpen < Minitest::Test
     end
   end
 
+  # A launcher may stay in the foreground for as long as the application runs;
+  # waiting for it would keep a worker from answering anything else.
+  def test_does_not_wait_for_the_application_to_close
+    write("notes.txt")
+    stub_opener do |_calls, options_given|
+      open_file("notes.txt")
+      assert_equal [{ wait: false }], options_given
+    end
+  end
+
   def test_reports_when_no_opener_is_available
     write("notes.txt")
     stub_opener(false) do |calls|
@@ -1125,7 +1138,6 @@ class TestGuiAppSession < Minitest::Test
     refute_includes response.body, "secret detail"
     assert_includes err, "secret detail"
   end
-end
 
   # The detail can quote a file name, and it is printed to a terminal.
   def test_the_detail_of_an_internal_error_is_escaped_for_the_terminal
@@ -1135,3 +1147,4 @@ end
     refute_includes err, "\e"
     assert_includes err, "a\\x1B]0;PWNED\\x07.txt"
   end
+end
