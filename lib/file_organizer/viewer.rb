@@ -81,8 +81,8 @@ module FileOrganizer
     def text_preview(path)
       size = File.size(path)
       data = SafeFile.read(path, PREVIEW_BYTES).to_s
-      text = data.force_encoding(Encoding::UTF_8).scrub("?").gsub("\t", "    ")
-      all_lines = text.lines
+      text = TypeDetector.utf16_text(data) || data.force_encoding(Encoding::UTF_8).scrub("?")
+      all_lines = text.gsub("\t", "    ").lines
       lines = all_lines.first(PREVIEW_LINES).map { |line| Console.safe(line.chomp) }
       truncated = size > data.bytesize || all_lines.size > PREVIEW_LINES
       [lines, truncated]

@@ -110,7 +110,9 @@ The page lists at most 5,000 entries of a folder — once there are more, it
 says so, and which 5,000 follows the order the filesystem returns them in
 (the terminal has no such cap). A file's content, and its checksum, are
 examined once and remembered until the file changes, so refreshing a large
-folder stays quick.
+folder stays quick. After a rename, move or delete the page updates that one
+entry; changes made by other programs appear when you reload (`R`) or open a
+folder.
 
 Images are sent to the browser at full size — there is no image processing
 in the standard library to make thumbnails with — so a folder of very large
@@ -148,9 +150,15 @@ created/modified/accessed times, hidden/executable/symlink status.
   in a folder you may not remove files from, say — the new one is taken
   back, so the file is not left with two names. If even that fails, or if a
   move to another disk has made its copy but cannot remove the original, the
-  message says that both are there.
+  message says that both are there. Such a move writes the copy through to
+  the disk before the original is removed, so a power cut cannot take both.
+- **Details are read again before they are relied on.** The terminal
+  interface looks at a file afresh when it comes up and before every action,
+  so one that was replaced meanwhile — by a symbolic link, say — is treated
+  as what it is now, and one that is gone is skipped.
 - **System and home directories take an explicit `yes`** before their
-  contents are offered up for renaming or deletion.
+  contents are offered up for renaming or deletion — under any drive letter
+  on Windows, and however the name is capitalized.
 - **Subdirectories are never touched** — only regular files and symlinks in
   the directory itself are listed.
 
@@ -178,7 +186,9 @@ created/modified/accessed times, hidden/executable/symlink status.
 - **Executables and launchers are never opened** — the open action is
   disabled for executable content, for files with the executable bit set,
   and for extensions the desktop treats as "run this" (`.desktop`, `.lnk`,
-  `.exe`, `.vbs`, …) whatever their bytes look like. Opening a file whose
+  `.exe`, `.vbs`, …) whatever their bytes look like. Scripts (`.py`, `.sh`,
+  …) are among them on every system, because whether opening one shows it or
+  runs it differs from one to the next. Opening a file whose
   extension disagrees with its content takes an explicit `yes`, because the
   system picks the application from the extension.
 - **Symlinks are never followed.** They are inspected with `lstat`, clearly
@@ -220,7 +230,9 @@ of rules:
   machine can read: it is handed a private page that redirects to it.
 - **Host and Origin checks** — requests must name our own loopback address
   (which defeats DNS rebinding), and anything the browser labels as
-  cross-origin or cross-site is refused even if it has the key.
+  cross-origin or cross-site, reads included, is refused even if it has the
+  key. The one exception is the page itself, which the browser reaches from
+  the launch page; it holds no information about your files.
 - **A page that can load nothing** — the Content-Security-Policy allows no
   script, style, image, font or connection other than the ones this program
   serves; the page cannot be framed and cannot submit a form anywhere.

@@ -293,8 +293,9 @@ module FileOrganizer
     # O_EXCL and O_NOFOLLOW, its permissions are set through the descriptor
     # and its timestamps with lutime, so a link planted along the way can
     # redirect none of it. Permission bits and timestamps are carried over;
-    # set-user-ID and set-group-ID bits are not.
-    def copy_bytes(source, target, replace:)
+    # set-user-ID and set-group-ID bits are not. With +flush+ the bytes are on
+    # disk before the copy gets its name.
+    def copy_bytes(source, target, replace:, flush: false)
       stat = File.lstat(source)
       temp = File.join(File.dirname(target), ".file_organizer-#{SecureRandom.hex(8)}.part")
       flags = File::WRONLY | File::CREAT | File::EXCL | SafeFile::NOFOLLOW
@@ -302,6 +303,7 @@ module FileOrganizer
         output.binmode
         SafeFile.open(source) { |input| IO.copy_stream(input, output) }
         output.chmod(stat.mode & 0o777)
+        output.fsync if flush
       end
       set_times(temp, stat)
       put_in_place(temp, target, replace: replace)
@@ -312,21 +314,34 @@ module FileOrganizer
 
     # rename(2) and link(2) work on names, so a move cannot write through a
     # link either. Across filesystems it falls back to the copy above, and
-    # the source is only removed once that succeeded. If it cannot be, the
-    # complete copy stays, and the error says that it is there.
+    # the source is only removed once that succeeded and has reached the disk,
+    # so a power cut cannot take both. If it cannot be removed, the complete
+    # copy stays, and the error says that it is there.
     def move_bytes(source, target, replace:)
       put_in_place(source, target, replace: replace)
     rescue Errno::EXDEV
-      copy_bytes(source, target, replace: replace)
+      copy_bytes(source, target, replace: replace, flush: true)
       remove_copied(source, target)
     end
 
     def remove_copied(source, target)
-      File.unlink(source)
-    rescue Errno::ENOENT
-      nil
+      flush_directory(File.dirname(target))
+      begin
+        File.unlink(source)
+      rescue Errno::ENOENT
+        nil
+      end
     rescue SystemCallError => e
       raise e.class, "copied to #{target}, but the original could not be removed"
+    end
+
+    # A new name is only safe once the folder holding it is on disk as well.
+    # Windows and some filesystems have no way to ask for that, and a folder
+    # may allow new files but not reading; those are left at the flushed file.
+    def flush_directory(directory)
+      File.open(directory, &:fsync)
+    rescue Errno::EACCES, Errno::EPERM, Errno::EINVAL, Errno::EISDIR, Errno::EBADF, Errno::ENOTSUP, NotImplementedError
+      nil
     end
 
     def set_times(path, stat)

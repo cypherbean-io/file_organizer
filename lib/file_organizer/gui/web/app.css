@@ -365,6 +365,10 @@ button, input, select { font: inherit; color: inherit; }
   border-radius: 10px;
   cursor: pointer;
   border: 1px solid transparent;
+  /* Rows out of sight are not laid out; until one is, its height is taken to
+     be this. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 35.5px;
 }
 .row + .row { margin-top: 2px; }
 .row:hover { background: var(--hover); }
@@ -671,6 +675,10 @@ button, input, select { font: inherit; color: inherit; }
   text-align: left;
   padding: 0;
   transition: border-color 0.12s ease, transform 0.12s ease;
+  /* As for the rows of the list, but a tile is as tall as it is wide, plus the
+     caption: this is the middle of the range. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 237px;
 }
 .tile:hover { border-color: var(--accent-line); transform: translateY(-2px); }
 .tile[aria-selected="true"] { border-color: var(--accent); box-shadow: var(--ring); }

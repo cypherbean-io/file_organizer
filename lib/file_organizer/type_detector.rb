@@ -36,6 +36,15 @@ module FileOrganizer
       ".exe" => :windows_executable, ".dll" => :windows_executable
     }.freeze
 
+    UTF16_MARKS = {
+      "\xFF\xFE".b => Encoding::UTF_16LE,
+      "\xFE\xFF".b => Encoding::UTF_16BE
+    }.freeze
+
+    # The sizes a BMP's second header comes in, which its first four bytes
+    # give: the OS/2 ones (12, 16, 64) and the Windows ones.
+    BMP_HEADER_SIZES = [12, 16, 40, 52, 56, 64, 108, 124].freeze
+
     module_function
 
     def detect(path)
@@ -44,7 +53,7 @@ module FileOrganizer
       return Detection.new(format: :empty, description: "Empty file (0 bytes)",
                            category: :other, textual: false) if header.empty?
 
-      by_signature(header) || by_text(header) || unknown
+      by_utf16(header) || by_signature(header) || by_text(header) || unknown
     end
 
     # True when the file's extension claims a known format that differs from
@@ -77,7 +86,7 @@ module FileOrganizer
       return build(:jpeg, "JPEG image", :photo) if h.start_with?("\xFF\xD8\xFF".b)
       return build(:png, "PNG image", :photo) if h.start_with?("\x89PNG\r\n\x1A\n".b)
       return build(:gif, "GIF image (#{h.byteslice(3, 3)})", :photo) if h.start_with?("GIF87a") || h.start_with?("GIF89a")
-      return build(:bmp, "BMP image", :photo) if h.start_with?("BM") && h.bytesize > 26
+      return build(:bmp, "BMP image", :photo) if bmp?(h)
       return build(:tiff, "TIFF image", :photo) if h.start_with?("II*\x00".b) || h.start_with?("MM\x00*".b)
       return build(:webp, "WebP image", :photo) if riff?(h, "WEBP")
       return build(:heic, "HEIC/HEIF image", :photo) if ftyp?(h, %w[heic heix heim heis hevc hevx mif1 msf1])
@@ -146,6 +155,27 @@ module FileOrganizer
       nil
     end
 
+    # Before the signatures, because one of the two marks also passes for the
+    # start of an MPEG audio frame. What follows it there does not decode, or
+    # has zeros in it.
+    def by_utf16(h)
+      text = utf16_text(h)
+      return nil if text.nil? || text.include?("\x00")
+
+      build(:text, "Plain text (UTF-16)", :text, textual: true)
+    end
+
+    # The text behind a UTF-16 byte-order mark, as UTF-8; nil when there is no
+    # mark or what follows is not UTF-16. +h+ may end inside a character.
+    def utf16_text(h)
+      encoding = UTF16_MARKS[h.byteslice(0, 2).b]
+      return nil if encoding.nil?
+
+      text = h.byteslice(2, (h.bytesize - 2) & ~1).force_encoding(encoding)
+      text = text.byteslice(0, text.bytesize - 2) unless text.empty? || text.valid_encoding?
+      text.encode(Encoding::UTF_8) if text.valid_encoding?
+    end
+
     def by_text(h)
       return nil if h.include?("\x00")
 
@@ -170,6 +200,11 @@ module FileOrganizer
 
     def build(format, description, category, textual: false)
       Detection.new(format: format, description: description, category: category, textual: textual)
+    end
+
+    # Two letters are not enough to go by: plenty of text begins with "BM".
+    def bmp?(h)
+      h.start_with?("BM") && h.bytesize > 26 && BMP_HEADER_SIZES.include?(h.byteslice(14, 4).unpack1("V"))
     end
 
     def riff?(h, form)

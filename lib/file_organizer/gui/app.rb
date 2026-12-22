@@ -39,6 +39,10 @@ module FileOrganizer
       # refuses every one of them on the server, whatever the page shows.
       MUTATING_ROUTES = %w[/api/rename /api/copy /api/move /api/delete /api/open].freeze
 
+      # What a read may be labelled: from our page, or "none", which is the
+      # person's own doing — a picture opened in a tab of its own, say.
+      READING_SITES = %w[same-origin none].freeze
+
       UNAUTHORIZED = "Not authorized. Open the address that file_organizer printed in your terminal " \
                      "— it carries the one-time key for this session."
 
@@ -67,9 +71,12 @@ module FileOrganizer
         path = request.path
         return asset(path) if ASSETS.key?(path) && path != "/"
         return Response.text(UNAUTHORIZED, status: 403) unless authorized?(request)
+        # The page is exempt: the browser comes to it from the launch page, a
+        # local file, and so labels that one request cross-site.
+        return asset("/") if path == "/"
+        return cross_origin_refusal unless same_origin?(request, sites: READING_SITES)
 
         case path
-        when "/" then asset("/")
         when "/api/session" then session_payload
         when "/api/files" then files_payload
         when "/api/file" then file_payload(request)
@@ -82,7 +89,7 @@ module FileOrganizer
 
       def handle_post(request)
         return Response.text(UNAUTHORIZED, status: 403) unless authorized?(request)
-        return Response.text("Cross-origin request refused.", status: 403) unless same_origin?(request)
+        return cross_origin_refusal unless same_origin?(request)
         return read_only_refusal if @session.read_only? && MUTATING_ROUTES.include?(request.path)
 
         case request.path
@@ -116,12 +123,16 @@ module FileOrganizer
           given.bytesize == expected.bytesize
       end
 
-      # Browsers label same-origin writes; anything labelled otherwise is not
-      # coming from our page and is refused even if it somehow has the key.
-      def same_origin?(request)
+      # Browsers label where a request comes from; one labelled as coming from
+      # anywhere but our page is refused even if it somehow has the key.
+      def same_origin?(request, sites: ["same-origin"])
         origin = request.header("origin")
         site = request.header("sec-fetch-site")
-        (origin.nil? || origin == @origin) && (site.nil? || site == "same-origin")
+        (origin.nil? || origin == @origin) && (site.nil? || sites.include?(site))
+      end
+
+      def cross_origin_refusal
+        Response.text("Cross-origin request refused.", status: 403)
       end
 
       # --- reads --------------------------------------------------------------

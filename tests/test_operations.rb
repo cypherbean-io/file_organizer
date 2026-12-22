@@ -610,6 +610,71 @@ class TestOperationsTransfer < Minitest::Test
     refute_equal source_inode, File.stat(@target).ino, "the fallback copy really ran"
   end
 
+  # Reports every fsync(2) of the block's thread to a hook, which may raise in
+  # its place.
+  module FsyncHook
+    def fsync
+      Thread.current[:fsync_hook]&.call(self)
+      super
+    end
+  end
+  File.prepend(FsyncHook)
+
+  def on_fsync(hook)
+    Thread.current[:fsync_hook] = hook
+    yield
+  ensure
+    Thread.current[:fsync_hook] = nil
+  end
+
+  # What a power cut may not take: the bytes of the copy first, then its name,
+  # and only then may the original go.
+  def test_a_move_across_filesystems_is_on_disk_before_the_source_is_removed
+    flushed = []
+    look = lambda do |file|
+      assert_path_exists @source
+      flushed << [file.stat.ftype, file.stat.file? ? File.read(file.path) : Dir.children(file.path)]
+    end
+    result = across_filesystems { on_fsync(look) { Operations.move(@source, @destination) } }
+
+    assert result.ok?, result.message
+    assert_equal [["file", "payload\n"], ["directory", ["report.txt"]]], flushed
+    refute_path_exists @source
+  end
+
+  def test_a_copy_that_cannot_be_flushed_is_dropped_and_the_source_kept
+    broken = ->(file) { raise Errno::EIO if file.stat.file? }
+    result = across_filesystems { on_fsync(broken) { Operations.move(@source, @destination) } }
+
+    assert result.error?
+    assert_equal @source, result.path
+    assert_equal "payload\n", File.read(@source)
+    assert_empty Dir.children(@destination)
+  end
+
+  def test_a_folder_that_cannot_be_flushed_keeps_the_source
+    [Errno::EIO, Errno::ENOENT].each do |error|
+      broken = ->(file) { raise error if file.stat.directory? }
+      result = across_filesystems do
+        on_fsync(broken) { Operations.move(@source, @destination, overwrite: true) }
+      end
+
+      assert result.error?, error.name
+      assert_includes result.message, "copied to #{@target}, but the original could not be removed"
+      assert_equal "payload\n", File.read(@source)
+    end
+  end
+
+  # Not every system or filesystem has such a thing as flushing a folder.
+  def test_a_folder_that_has_no_flush_does_not_stop_the_move
+    unsupported = ->(file) { raise Errno::EINVAL if file.stat.directory? }
+    result = across_filesystems { on_fsync(unsupported) { Operations.move(@source, @destination) } }
+
+    assert result.ok?, result.message
+    refute_path_exists @source
+    assert_equal "payload\n", File.read(@target)
+  end
+
   def test_a_move_that_cannot_drop_the_old_name_takes_the_new_one_back
     result = refusing_to_unlink(@source) { Operations.move(@source, @destination) }
 
