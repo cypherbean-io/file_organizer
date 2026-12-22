@@ -205,6 +205,11 @@ class TestDirectoryGuarded < Minitest::Test
     refute Directory.guarded?("/usr2/files")
   end
 
+  def test_a_name_that_is_not_valid_utf8_can_be_checked
+    refute Directory.guarded?(path("caf\xE9"))
+    assert Directory.guarded?("/etc/caf\xE9")
+  end
+
   def test_an_ordinary_directory_is_not_guarded
     refute Directory.guarded?(@dir)
   end

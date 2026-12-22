@@ -149,6 +149,10 @@ created/modified/accessed times, hidden/executable/symlink status.
   back, so the file is not left with two names. If even that fails, or if a
   move to another disk has made its copy but cannot remove the original, the
   message says that both are there.
+- **Details are read again before they are relied on.** The terminal
+  interface looks at a file afresh when it comes up and before every action,
+  so one that was replaced meanwhile — by a symbolic link, say — is treated
+  as what it is now, and one that is gone is skipped.
 - **System and home directories take an explicit `yes`** before their
   contents are offered up for renaming or deletion.
 - **Subdirectories are never touched** — only regular files and symlinks in

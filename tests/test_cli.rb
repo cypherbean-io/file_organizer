@@ -289,3 +289,112 @@ class TestCLIErrorMessages < Minitest::Test
     assert_escaped err
   end
 end
+
+# A listing can be hours old by the time its last file comes up, and a prompt
+# can sit unanswered for as long, so nothing decided earlier is relied on.
+class TestCLIFreshDetails < Minitest::Test
+  include OrganizerTest
+
+  # Standard input from someone who does something else to the folder before
+  # typing the first answer.
+  class LateInput < StringIO
+    def initialize(lines, &change)
+      super(lines.map { |line| "#{line}\n" }.join)
+      @change = change
+    end
+
+    def gets(*)
+      @change&.call
+      @change = nil
+      super
+    end
+  end
+
+  def review(*lines, &change)
+    original = $stdin
+    out, = capture_io do
+      $stdin = LateInput.new(lines, &change)
+      CLI.new([@dir]).run
+    end
+    out
+  ensure
+    $stdin = original
+  end
+
+  def test_a_file_changed_since_the_listing_is_shown_as_it_is_now
+    write("a.txt")
+    write("b.txt", "old\n")
+    out = review("n", "q") { write("b.txt", "x" * 777) }
+
+    assert_includes out, "777 bytes"
+  end
+
+  def test_a_file_swapped_for_a_symlink_at_the_prompt_is_not_opened
+    file = write("work/a.txt")
+    outside = write("outside.txt")
+    @dir, root = path("work"), @dir
+    opened = []
+    out = Viewer.stub(:open_with_default_app, ->(name, **) { opened << name }) do
+      review("o", "q") do
+        File.unlink(file)
+        File.symlink(outside, file)
+      end
+    end
+
+    assert_empty opened
+    assert_includes out, "Opening is disabled"
+  ensure
+    @dir = root if root
+  end
+
+  def test_a_file_gone_at_the_prompt_is_skipped
+    file = write("a.txt")
+    write("b.txt")
+    out = review("h", "q") { File.unlink(file) }
+
+    assert_includes out, "Skipping a.txt"
+    assert_includes out, "File 2 of 2"
+  end
+
+  def test_a_file_replaced_by_a_folder_is_skipped
+    write("a.txt")
+    file = write("b.txt")
+    out = review("n") do
+      File.unlink(file)
+      Dir.mkdir(file)
+    end
+
+    assert_includes out, "Skipping b.txt"
+    assert_includes out, "All files reviewed."
+  end
+end
+
+class TestCLIDirectoryArgument < Minitest::Test
+  include OrganizerTest
+
+  UNKNOWN_USER = "~no_such_user_here"
+
+  def test_an_unknown_home_directory_is_an_error_not_a_crash
+    [[UNKNOWN_USER], ["--gui", UNKNOWN_USER]].each do |arguments|
+      _, err = capture_io { assert_raises(SystemExit) { CLI.new(arguments).run } }
+      assert_match(/\Afile_organizer: .*no_such_user_here/, err)
+    end
+  end
+
+  def test_an_unknown_home_directory_at_the_prompt_asks_again
+    assert_nil answering(UNKNOWN_USER, "") { CLI.new([]).send(:resolve_directory) }
+    assert_includes output, "no_such_user_here"
+    assert_equal 2, output.scan("Directory to organize").size
+  end
+
+  # The filesystem allows a name that is not valid UTF-8, and so must we.
+  def test_a_folder_name_that_is_not_valid_utf8_can_be_reviewed
+    folder = path("caf\xE9")
+    Dir.mkdir(folder)
+    File.write(File.join(folder, "a.txt"), "hello\n")
+    answering("q") { CLI.new([folder]).run }
+
+    assert_includes output, "1 file(s) to review"
+    assert_includes output, "a.txt"
+  end
+end

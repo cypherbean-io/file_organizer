@@ -84,14 +84,16 @@ module FileOrganizer
     # Compared both as written — with repeated separators collapsed, since
     # "//etc" is /etc — and as it resolves, so a symlink to /etc is /etc too.
     def guarded?(directory)
-      [directory, resolve(directory)].compact.uniq.any? do |path|
-        guarded_path?(path.squeeze(File::SEPARATOR))
+      [directory, resolve(directory)].compact.any? do |path|
+        guarded_path?(path.b.squeeze(File::SEPARATOR))
       end
     end
 
+    # +path+ is bytes, as are the names it is compared with: a folder name
+    # need not be valid UTF-8, and comparing must not raise when it is not.
     def guarded_path?(path)
       return true if path == File::SEPARATOR
-      return true if [home, resolve(home)].compact.include?(path)
+      return true if [home, resolve(home)].compact.map(&:b).include?(path)
 
       GUARDED.any? { |root| path == root || path.start_with?("#{root}/") }
     end

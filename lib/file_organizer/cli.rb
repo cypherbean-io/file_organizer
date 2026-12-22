@@ -68,9 +68,11 @@ module FileOrganizer
     private
 
     def parse_options(argv)
-      rest = option_parser.parse(argv)
+      # As bytes, because OptionParser raises on an argument that is not valid
+      # in its encoding, and a folder name need not be.
+      rest = option_parser.parse(argv.map(&:b))
       abort("Too many arguments.\n#{option_parser}") if rest.size > 1
-      rest.first
+      rest.first&.force_encoding(argv.first.encoding)
     rescue OptionParser::ParseError => e
       abort("#{Console.safe(e.message)}\n#{option_parser}")
     end
@@ -114,8 +116,7 @@ module FileOrganizer
     def run_gui
       abort("file_organizer: --port must be between 0 and 65535.") unless (0..65_535).cover?(@port)
 
-      directory = File.expand_path(@directory_arg || Dir.pwd)
-      error = Directory.error(directory)
+      directory, error = locate(@directory_arg || Dir.pwd)
       abort("file_organizer: #{Console.safe(error)}") if error
       return unless confirm_guarded_directory(directory)
 
@@ -128,8 +129,7 @@ module FileOrganizer
 
     def resolve_directory
       if @directory_arg
-        directory = File.expand_path(@directory_arg)
-        error = Directory.error(directory)
+        directory, error = locate(@directory_arg)
         abort("file_organizer: #{Console.safe(error)}") if error
         return directory
       end
@@ -138,12 +138,19 @@ module FileOrganizer
         input = Console.ask("Directory to organize (blank to quit):")
         return nil if input.nil? || input.empty?
 
-        directory = File.expand_path(input)
-        error = Directory.error(directory)
+        directory, error = locate(input)
         return directory if error.nil?
 
         Console.say("  #{Console.safe(error)}")
       end
+    end
+
+    # Returns [directory, why it cannot be used or nil].
+    def locate(input)
+      directory = File.expand_path(input)
+      [directory, Directory.error(directory)]
+    rescue ArgumentError => e # "~nosuchuser", for one
+      [nil, e.message]
     end
 
     def confirm_guarded_directory(directory)
@@ -174,10 +181,8 @@ module FileOrganizer
     end
 
     def process_file(info, index, total)
-      unless File.exist?(info.path) || File.symlink?(info.path)
-        Console.say("Skipping #{Console.safe(info.name)} — it no longer exists.")
-        return
-      end
+      info = refresh(info)
+      return if info.nil?
 
       Console.say
       Console.rule("File #{index} of #{total}")
@@ -191,18 +196,45 @@ module FileOrganizer
         next unless permitted?(action)
 
         case action
-        when :open then open_file(info)
-        when :view then view_file(info)
-        when :rename then info = rename_file(info)
-        when :copy then copy_file(info)
-        when :move then return if move_file(info)
-        when :delete then return if Actions.delete(info.path, dry_run: dry_run?).nil?
-        when :hash then show_checksum(info)
         when :next then return
         when :quit then throw :quit
-        else Console.say("  Unrecognized option — type one of the letters shown above.")
+        when nil then Console.say("  Unrecognized option — type one of the letters shown above.")
+        else
+          info = refresh(info)
+          info = perform(action, info) if info
+          return if info.nil?
         end
       end
+    end
+
+    # The file as it is now, or nil (having said so) once there is no file at
+    # that path. What the listing found, or what was shown before the prompt,
+    # may be long out of date, and whether a file may be opened depends on it.
+    def refresh(info)
+      current = FileInfo.new(info.path)
+      return current if current.regular? || current.symlink?
+
+      skip(info)
+    rescue SystemCallError
+      skip(info)
+    end
+
+    def skip(info)
+      Console.say("Skipping #{Console.safe(info.name)} — it no longer exists.")
+    end
+
+    # Returns the file to go on with, or nil when it was moved away or deleted.
+    def perform(action, info)
+      case action
+      when :open then open_file(info)
+      when :view then view_file(info)
+      when :rename then return rename_file(info)
+      when :copy then copy_file(info)
+      when :move then return if move_file(info)
+      when :delete then return if Actions.delete(info.path, dry_run: dry_run?).nil?
+      when :hash then show_checksum(info)
+      end
+      info
     end
 
     def permitted?(action)
