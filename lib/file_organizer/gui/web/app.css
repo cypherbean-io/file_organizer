@@ -763,6 +763,8 @@ dialog::backdrop {
 .sheet-body input[type="text"]:focus { border-color: var(--accent-line); box-shadow: var(--ring); outline: none; }
 .sheet-body input.mono { font-family: var(--mono); font-size: 12.5px; }
 .sheet-body .hint { font-size: 11.5px; color: var(--text-faint); }
+.sheet-body .folders { font-family: var(--mono); font-size: 12px; max-height: 160px; overflow-y: auto; }
+.sheet-body .folders li { padding: 3px 0; overflow-wrap: anywhere; }
 .sheet-body .warnbox {
   display: flex;
   gap: 10px;

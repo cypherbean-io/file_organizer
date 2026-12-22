@@ -285,8 +285,11 @@ Things to know:
 - **Keys must match exactly.** `d` or `delete` deletes, but something like
   `done` is rejected as "Unrecognized option" instead of being taken as `d`.
   A typo can't trigger the wrong action.
-- **Destination folders** can be typed as `~/Documents/Taxes`, a relative
-  path, or an absolute path. The folder must already exist.
+- **Destination folders** can be typed as a full path (`/home/you/Taxes`),
+  from your home folder (`~/Documents/Taxes`), or as a short name: `Taxes` is a
+  folder inside the one you are reviewing.
+- **A folder that doesn't exist yet can be created for you.** File Organizer
+  lists every folder it would create and asks first; Enter means no.
 - **Pressing Enter on an empty prompt cancels** a rename, copy, or move.
 - **Subfolders are skipped.** Only the files directly inside the folder are
   reviewed; nothing in subfolders is touched.
@@ -338,7 +341,9 @@ while you work — closing it stops the program.
 - **Details** — the same information as the terminal, plus photo or audio
   details, and a SHA-256 checksum on request.
 - **Actions** — Open, Rename, Copy, Move, and Delete buttons for the selected
-  file. Each opens a dialog with the same confirmations as the terminal.
+  file. Each opens a dialog with the same confirmations as the terminal. If
+  the folder you copy or move to doesn't exist yet, a second dialog lists what
+  would be created and asks first.
 - **Reload**, **theme** (light/dark), **keyboard help**, and **Quit**
   buttons sit in the top bar. Use Reload to see files that another program
   added or changed while the page was open.
@@ -386,6 +391,7 @@ These rules apply in both interfaces.
 | Action | What you must do to confirm |
 | --- | --- |
 | Rename, copy, move | Answer `y`. The default is **No** — Enter, any other answer, or closing the input all cancel. |
+| Create a folder to copy or move into | Answer `y`, after being shown every folder that would be created. In the browser, click **Create and copy** or **Create and move**. |
 | Delete | Type the whole word **`yes`**. Anything else cancels. |
 | Overwrite an existing file at the destination | Type **`yes`**, after being told which file would be replaced. |
 | Open a file whose extension doesn't match its content | Type **`yes`** (your system picks the app from the extension, so a disguised file could open in the wrong program). |
@@ -453,8 +459,8 @@ ruby bin/file_organizer --gui --mode photo ~/Pictures/Import
 ```
 
 Press `g` for the gallery, pick a photo, press `m`, and type the destination
-folder (e.g. `~/Pictures/2026/Holiday`). Create the destination folders
-beforehand — File Organizer doesn't create folders.
+folder (e.g. `~/Pictures/2026/Holiday`). If it doesn't exist yet, File
+Organizer offers to create it.
 
 **Clean up Downloads**
 

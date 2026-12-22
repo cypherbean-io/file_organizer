@@ -55,22 +55,38 @@ module FileOrganizer
       return path if input.nil? || input.empty?
 
       check = Operations.check_transfer(path, input)
-      return finish(check) unless check.ready? || check.conflict?
+      return finish(check) unless check.ready? || check.conflict? || check.missing?
       return path unless confirm_transfer(path, check, operation)
 
-      finish(Operations.transfer(path, input, operation, overwrite: check.conflict?, dry_run: dry_run))
+      finish(Operations.transfer(path, input, operation, overwrite: check.conflict?,
+                                                         create_folder: check.missing?, dry_run: dry_run))
     end
 
-    # A transfer onto a free name takes a y/N; replacing a file that is
-    # already there is irreversible and takes the whole word "yes".
+    # A transfer onto a free name takes a y/N, and so does one into a folder
+    # that has to be created; replacing a file that is already there is
+    # irreversible and takes the whole word "yes".
     def confirm_transfer(path, check, operation)
       name = Console.safe(File.basename(path))
-      if check.conflict?
+      if check.missing?
+        confirm_new_folders(check, "#{operation} #{name} there")
+      elsif check.conflict?
         Console.confirm_exactly_yes?("#{Console.safe(check.message)}. Overwrite it?")
       else
         destination = Console.safe(File.dirname(check.target))
         Console.confirm?("#{operation.capitalize} #{name} to #{destination}?")
       end
+    end
+
+    # Names every folder that would be created, so that a mistyped path is
+    # seen for what it is before it becomes a tree of folders.
+    def confirm_new_folders(check, purpose)
+      report(check)
+      folders = check.folders.map { |folder| Console.safe(folder) }
+      return Console.confirm?("Create #{folders.first} and #{purpose}?") if folders.one?
+
+      Console.say("  New folders:")
+      folders.each { |folder| Console.say("    #{folder}") }
+      Console.confirm?("Create them and #{purpose}?")
     end
 
     def finish(result)

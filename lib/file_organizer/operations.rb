@@ -30,8 +30,11 @@ module FileOrganizer
     C1_BYTES = /\xC2[\x80-\x9F]/n
 
     # +target+ is where the file would go; +exists+ says whether something is
-    # already there. Both are set on the :ready result of a check.
-    Result = Struct.new(:status, :path, :message, :target, :exists, keyword_init: true) do
+    # already there. Both are set on the :ready result of a check. A copy or
+    # move that went ahead (or, in a dry run, would have) says where to in
+    # +target+ too. +folders+ are the folders that have to be created first,
+    # outermost first.
+    Result = Struct.new(:status, :path, :message, :target, :exists, :folders, keyword_init: true) do
       def ok?
         status == :ok
       end
@@ -45,6 +48,12 @@ module FileOrganizer
       # retry with overwrite: true to go ahead.
       def conflict?
         status == :conflict
+      end
+
+      # The operation was refused because the destination folder is not there;
+      # retry with create_folder: true to have +folders+ created.
+      def missing?
+        status == :missing
       end
 
       def error?
@@ -123,25 +132,34 @@ module FileOrganizer
 
     # --- copy and move --------------------------------------------------------
 
-    def copy(path, destination, overwrite: false, dry_run: false)
-      transfer(path, destination, :copy, overwrite: overwrite, dry_run: dry_run)
+    def copy(path, destination, **options)
+      transfer(path, destination, :copy, **options)
     end
 
-    def move(path, destination, overwrite: false, dry_run: false)
-      transfer(path, destination, :move, overwrite: overwrite, dry_run: dry_run)
+    def move(path, destination, **options)
+      transfer(path, destination, :move, **options)
     end
 
     # A :ready result means the transfer may go ahead; :conflict means a file
     # is already at the target and only overwrite: true lets it be replaced;
-    # :ok means there is nothing to do; :error says why it is refused.
-    def check_transfer(path, destination, overwrite: false)
+    # :missing means the destination folder is not there and only
+    # create_folder: true lets it be created; :ok means there is nothing to
+    # do; :error says why it is refused.
+    #
+    # A relative destination is taken from the folder the file is in, not from
+    # wherever the program was started.
+    def check_transfer(path, destination, overwrite: false, create_folder: false)
       return failure(path, "Only regular files can be copied or moved.") unless File.lstat(path).file?
 
-      destination_dir = File.expand_path(destination)
-      error = destination_error(destination_dir)
+      destination_dir = File.expand_path(destination, File.dirname(path))
+      folders = missing_folders(destination_dir)
+      error = folders.empty? ? destination_error(destination_dir) : new_folder_error(folders)
       return failure(path, error) if error
+      return missing(path, folders) if folders.any? && !create_folder
 
       target = File.join(destination_dir, File.basename(path))
+      return ready(path, target, exists: false, folders: folders) if folders.any?
+
       if File.identical?(path, target)
         return success(path, "Source and destination are the same file — nothing to do.")
       end
@@ -159,20 +177,27 @@ module FileOrganizer
       failure(path, e.message)
     end
 
-    def transfer(path, destination, operation, overwrite: false, dry_run: false)
-      check = check_transfer(path, destination, overwrite: overwrite)
+    def transfer(path, destination, operation, overwrite: false, create_folder: false, dry_run: false)
+      check = check_transfer(path, destination, overwrite: overwrite, create_folder: create_folder)
       return check unless check.ready?
-      return preview(path, "#{operation} #{File.basename(path)} to #{check.target}") if dry_run
+      return preview_transfer(path, check, operation) if dry_run
 
-      if operation == :copy
-        copy_bytes(path, check.target, replace: check.exists)
-        success(path, "Copied to #{check.target}.")
-      else
-        move_bytes(path, check.target, replace: check.exists)
-        success(nil, "Moved to #{check.target}.")
+      with_new_folders(check.folders) do
+        if operation == :copy
+          copy_bytes(path, check.target, replace: check.exists)
+          success(path, "Copied to #{check.target}.", target: check.target)
+        else
+          move_bytes(path, check.target, replace: check.exists)
+          success(nil, "Moved to #{check.target}.", target: check.target)
+        end
       end
     rescue SystemCallError, IOError, ArgumentError => e
       failure(path, "#{operation.capitalize} failed: #{e.message}")
+    end
+
+    def preview_transfer(path, check, operation)
+      creating = "create #{check.folders.last} and " if check.folders.any?
+      preview(path, "#{creating}#{operation} #{File.basename(path)} to #{check.target}", target: check.target)
     end
 
     # --- names ----------------------------------------------------------------
@@ -206,8 +231,44 @@ module FileOrganizer
     # --- checks ---------------------------------------------------------------
 
     def destination_error(dir)
+      return "Broken symbolic link: #{dir}" if File.symlink?(dir) && !File.exist?(dir)
+
       error = Directory.error(dir, access: :write)
       error&.sub(/\A./, &:upcase)
+    end
+
+    # The folders that have to be created for +dir+ to exist, outermost first;
+    # empty when it is there already, whatever it is.
+    def missing_folders(dir)
+      folders = []
+      while absent?(dir) && dir != File.dirname(dir)
+        folders.unshift(dir)
+        dir = File.dirname(dir)
+      end
+      folders
+    end
+
+    # Nothing by that name. A link counts as something, even one that leads
+    # nowhere, and so does a name we are not allowed to look up.
+    def absent?(path)
+      File.lstat(path)
+      false
+    rescue Errno::ENOENT, Errno::ENOTDIR, Errno::ENAMETOOLONG
+      true
+    rescue SystemCallError
+      false
+    end
+
+    # The folder the first new one goes into has to be usable like any other
+    # destination, and the new names have to be ones we would give a file.
+    def new_folder_error(folders)
+      invalid = folders.map { |folder| File.basename(folder) }.find { |name| !valid_filename?(name) }
+      if invalid
+        return "Invalid folder name: #{invalid} — no path separators or control characters, " \
+               "and at most #{FILENAME_MAX_BYTES} bytes."
+      end
+
+      destination_error(File.dirname(folders.first))
     end
 
     # A destination name that is taken by anything but a plain file is
@@ -233,6 +294,47 @@ module FileOrganizer
     end
 
     # --- filesystem -----------------------------------------------------------
+
+    # Creates +folders+ (outermost first), then runs the block. When that does
+    # not work out — or is interrupted — the ones created here are removed
+    # again, so that a copy or move reported as failed has changed nothing.
+    # rmdir(2) only ever removes an empty folder, so nothing that was put in
+    # one meanwhile can be lost.
+    #
+    # Each new name is flushed to disk like that of a copy (see
+    # +flush_directory+): a move to another disk removes the original, which
+    # must not hang on a folder a power cut can still take.
+    def with_new_folders(folders)
+      made = []
+      finished = false
+      folders.each do |folder|
+        made << folder if make_folder(folder)
+        flush_directory(File.dirname(folder))
+      end
+      result = yield
+      finished = true
+      result
+    ensure
+      made.reverse_each { |folder| remove_empty_folder(folder) } unless finished
+    end
+
+    # Returns whether the folder was created here. One that something else
+    # created since the check will do as well, but not a link at that name:
+    # mkdir(2) does not follow one, and neither do we.
+    def make_folder(folder)
+      Dir.mkdir(folder)
+      true
+    rescue Errno::EEXIST
+      raise unless File.lstat(folder).directory?
+
+      false
+    end
+
+    def remove_empty_folder(folder)
+      Dir.rmdir(folder)
+    rescue SystemCallError
+      nil
+    end
 
     # A case-only rename is the one rename that has to replace the name it
     # goes to (it is the same entry). Anything else must not clobber a name
@@ -358,16 +460,16 @@ module FileOrganizer
 
     # --- results --------------------------------------------------------------
 
-    def ready(path, target, exists:)
-      Result.new(status: :ready, path: path, target: target, exists: exists)
+    def ready(path, target, exists:, folders: [])
+      Result.new(status: :ready, path: path, target: target, exists: exists, folders: folders)
     end
 
-    def preview(path, description)
-      success(path, "[dry run] would #{description}.")
+    def preview(path, description, target: nil)
+      success(path, "[dry run] would #{description}.", target: target)
     end
 
-    def success(path, message)
-      Result.new(status: :ok, path: path, message: message)
+    def success(path, message, target: nil)
+      Result.new(status: :ok, path: path, message: message, target: target)
     end
 
     def failure(path, message)
@@ -376,6 +478,10 @@ module FileOrganizer
 
     def conflict(path, message)
       Result.new(status: :conflict, path: path, message: message)
+    end
+
+    def missing(path, folders)
+      Result.new(status: :missing, path: path, message: "Does not exist: #{folders.last}", folders: folders)
     end
   end
 end

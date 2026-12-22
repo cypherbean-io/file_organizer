@@ -562,6 +562,39 @@ class TestGuiAppWrites < Minitest::Test
     assert_equal "payload\n", File.read(File.join(destination, "report.txt"))
   end
 
+  def test_a_missing_folder_is_created_only_when_asked_with_a_real_true
+    write("report.txt", "payload\n")
+    destination = path("new/2026")
+    body = { "id" => id("report.txt"), "destination" => destination }
+
+    [nil, false, "true", 1, "yes"].each do |create|
+      result = json(post("/api/move", create.nil? ? body : body.merge("createFolder" => create)))
+      assert_equal "missing", result["status"], create.inspect
+      assert_equal "Does not exist: #{destination}", result["message"]
+      assert_equal [path("new"), destination], result["folders"]
+      refute_path_exists path("new")
+    end
+
+    result = json(post("/api/move", body.merge("createFolder" => true)))
+    assert_equal "ok", result["status"], result["message"]
+    assert_equal "payload\n", File.read(File.join(destination, "report.txt"))
+  end
+
+  def test_the_names_of_missing_folders_are_sanitized
+    write("report.txt")
+    result = json(post("/api/copy", { "id" => id("report.txt"), "destination" => path("a\u202Eb") }))
+
+    assert_equal ["#{@dir}/a\\u{202E}b"], result["folders"]
+  end
+
+  def test_a_short_destination_is_inside_the_folder_being_reviewed
+    write("report.txt", "payload\n")
+    result = json(post("/api/copy", { "id" => id("report.txt"), "destination" => "Taxes", "createFolder" => true }))
+
+    assert_equal "ok", result["status"], result["message"]
+    assert_equal "payload\n", File.read(path("Taxes/report.txt"))
+  end
+
   def test_a_transfer_needs_a_destination
     write("report.txt")
     %w[/api/copy /api/move].each do |route|
@@ -623,6 +656,14 @@ class TestGuiAppReadOnly < Minitest::Test
   end
 
   # The refusal does not depend on the id naming a real file.
+  def test_creates_no_folder
+    %w[/api/copy /api/move].each do |route|
+      body = { "id" => id("notes.txt"), "destination" => path("new"), "createFolder" => true }
+      assert_equal 403, post(route, body).status, route
+    end
+    refute_path_exists path("new")
+  end
+
   def test_refuses_mutating_routes_before_looking_up_the_file
     Gui::App::MUTATING_ROUTES.each do |route|
       assert_equal 403, post(route, { "id" => id("no-such-file") }).status, route
@@ -692,6 +733,15 @@ class TestGuiAppDryRun < Minitest::Test
     assert_empty Dir.children(@destination)
   end
 
+  def test_a_new_folder_is_reported_and_not_created
+    result = json(post("/api/move", { "id" => id("report.txt"), "destination" => path("new"), "createFolder" => true }))
+
+    assert_equal "ok", result["status"]
+    assert_includes result["message"], "[dry run] would create #{path('new')} and move"
+    refute_path_exists path("new")
+    assert_path_exists @source
+  end
+
   def test_delete_is_reported_and_not_done
     result = json(post("/api/delete", { "id" => id("report.txt"), "confirm" => "yes" }))
 
@@ -712,7 +762,8 @@ class TestGuiAppDryRun < Minitest::Test
   def test_requests_are_still_validated
     assert_equal "error", json(post("/api/rename", { "id" => id("report.txt"), "name" => "../x" }))["status"]
     assert_equal "error", json(post("/api/delete", { "id" => id("report.txt") }))["status"]
-    assert_equal "error", json(post("/api/copy", { "id" => id("report.txt"), "destination" => path("missing") }))["status"]
+    assert_equal "missing", json(post("/api/copy", { "id" => id("report.txt"), "destination" => path("missing") }))["status"]
+    refute_path_exists path("missing")
     assert_path_exists @source
   end
 

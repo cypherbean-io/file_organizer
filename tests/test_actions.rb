@@ -211,6 +211,61 @@ class TestActionsTransfer < Minitest::Test
   end
 end
 
+class TestActionsNewFolder < Minitest::Test
+  include OrganizerTest
+
+  def setup
+    super
+    @source = write("src/report.txt", "payload\n")
+  end
+
+  def test_a_missing_folder_is_created_once_agreed_to
+    assert_nil answering(path("new"), "y") { Actions.move(@source) }
+
+    assert_equal "payload\n", File.read(path("new/report.txt"))
+    assert_includes output, "Create #{path('new')} and move report.txt there? [y/N]"
+  end
+
+  def test_every_folder_to_be_created_is_named_first
+    assert_equal @source, answering(path("new/2026/Holiday"), "y") { Actions.copy(@source) }
+
+    asked = output[/.*\[y\/N\]/m]
+    [path("new"), path("new/2026"), path("new/2026/Holiday")].each do |folder|
+      assert_match(/^    #{Regexp.escape(folder)}$/, asked)
+    end
+    assert_path_exists path("new/2026/Holiday/report.txt")
+  end
+
+  def test_anything_but_yes_creates_nothing
+    ["", "n", "maybe", nil].each do |answer|
+      assert_equal @source, answering(path("new"), *answer) { Actions.move(@source) }
+    end
+    refute_path_exists path("new")
+    assert_path_exists @source
+  end
+
+  def test_a_dry_run_creates_nothing
+    assert_equal @source, answering(path("new"), "y") { Actions.move(@source, dry_run: true) }
+
+    assert_includes output, "[dry run] would create #{path('new')} and move"
+    refute_path_exists path("new")
+  end
+
+  def test_the_prompt_names_the_folder_a_short_destination_stands_for
+    assert_equal @source, answering("Taxes", "") { Actions.copy(@source) }
+
+    assert_includes output, "Create #{path('src/Taxes')} and copy"
+  end
+
+  # A format character is allowed in a name, but not to act on the terminal.
+  def test_new_folder_names_are_shown_escaped
+    answering(path("a\u202Eb/c"), "") { Actions.copy(@source) }
+
+    refute_includes output, "\u202E"
+    assert_includes output, "a\\u{202E}b/c"
+  end
+end
+
 class TestActionsFilenameValidation < Minitest::Test
   include OrganizerTest
 

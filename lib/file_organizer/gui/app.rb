@@ -235,7 +235,8 @@ module FileOrganizer
 
       # Replacing a file that is already there cannot be undone, so — as in
       # the terminal — it takes the word "yes", checked here and not only in
-      # the page.
+      # the page. A folder that is not there is only created for a request
+      # that says so; until then the answer names what would be created.
       def transfer(request, operation)
         with_file(request) do |info, generation|
           destination = request.string("destination").to_s
@@ -247,7 +248,8 @@ module FileOrganizer
           end
 
           report(Operations.transfer(info.path, destination, operation,
-                                     overwrite: overwrite, dry_run: @session.dry_run?), generation)
+                                     overwrite: overwrite, create_folder: request.json["createFolder"] == true,
+                                     dry_run: @session.dry_run?), generation)
         end
       end
 
@@ -347,7 +349,8 @@ module FileOrganizer
         Response.json({
                         "status" => result.status.to_s,
                         "message" => Console.safe(result.message),
-                        "id" => result.path && @session.id_for(File.basename(result.path), generation)
+                        "id" => result.path && @session.id_for(File.basename(result.path), generation),
+                        "folders" => (result.folders || []).map { |folder| Console.safe(folder) }
                       })
       end
 
