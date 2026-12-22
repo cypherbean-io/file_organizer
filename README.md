@@ -144,6 +144,11 @@ created/modified/accessed times, hidden/executable/symlink status.
   file that appears between the check and the rename is not destroyed. A
   case-only rename on a case-insensitive filesystem is recognized as a
   rename rather than reported as a collision.
+- **A failed rename or move is undone.** If the old name cannot be dropped —
+  in a folder you may not remove files from, say — the new one is taken
+  back, so the file is not left with two names. If even that fails, or if a
+  move to another disk has made its copy but cannot remove the original, the
+  message says that both are there.
 - **System and home directories take an explicit `yes`** before their
   contents are offered up for renaming or deletion.
 - **Subdirectories are never touched** — only regular files and symlinks in

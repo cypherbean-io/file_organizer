@@ -266,7 +266,24 @@ module FileOrganizer
 
         return File.rename(from, to)
       end
+      drop_old_name(from, to)
+    end
+
+    # The second half of a rename made with link(2): +from+ and +to+ are now
+    # two names for one file. If the old one cannot be dropped — the folder
+    # may not allow it — the new one is taken back, so that a rename or move
+    # reported as failed has changed nothing. It is only taken back while it
+    # is still that file, and never once the old name is gone, since it is
+    # then all that is left of the file.
+    def drop_old_name(from, to)
       File.unlink(from)
+    rescue Errno::ENOENT
+      nil
+    rescue SystemCallError => e
+      discard(to) if same_entry?(from, to)
+      raise unless same_entry?(from, to)
+
+      raise e.class, "#{from} could not be removed, and #{to} is now a second name for the same file"
     end
 
     # The copy is written under a temporary name in the destination directory
@@ -295,12 +312,21 @@ module FileOrganizer
 
     # rename(2) and link(2) work on names, so a move cannot write through a
     # link either. Across filesystems it falls back to the copy above, and
-    # the source is only removed once that succeeded.
+    # the source is only removed once that succeeded. If it cannot be, the
+    # complete copy stays, and the error says that it is there.
     def move_bytes(source, target, replace:)
       put_in_place(source, target, replace: replace)
     rescue Errno::EXDEV
       copy_bytes(source, target, replace: replace)
+      remove_copied(source, target)
+    end
+
+    def remove_copied(source, target)
       File.unlink(source)
+    rescue Errno::ENOENT
+      nil
+    rescue SystemCallError => e
+      raise e.class, "copied to #{target}, but the original could not be removed"
     end
 
     def set_times(path, stat)
