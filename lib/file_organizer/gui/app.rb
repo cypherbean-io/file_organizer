@@ -243,11 +243,15 @@ module FileOrganizer
       end
 
       # The page says which folder it is showing, as every id does for it
-      # elsewhere: these are the ids of whatever folder is open now.
+      # elsewhere: these are the ids of whatever folder is open now. That is
+      # looked at before anything is forgotten, and again afterwards.
       def duplicates_payload(request)
-        found = @session.duplicates
+        shown = request.param("generation")
+        return stale_file unless shown == @session.generation.to_s
+
+        found = @session.duplicates(fresh: request.param("fresh") == "1")
         generation = found[:generation]
-        return stale_file unless request.param("generation") == generation.to_s
+        return stale_file unless shown == generation.to_s
 
         Response.json({
                         "status" => "ok",
@@ -269,7 +273,9 @@ module FileOrganizer
           new_name = request.string("name").to_s
           next failure("A new name is required.") if new_name.empty?
 
-          report(Operations.rename(info.path, new_name, dry_run: @session.dry_run?), generation)
+          result = Operations.rename(info.path, new_name, dry_run: @session.dry_run?)
+          @session.renamed(info, result.path) if result.ok? && result.path
+          report(result, generation)
         end
       end
 

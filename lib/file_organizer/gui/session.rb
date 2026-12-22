@@ -172,11 +172,23 @@ module FileOrganizer
         end
         return [:stopped, nil] if digest.nil?
 
-        @lock.synchronize do
-          @checksums.shift while @checksums.size >= MAX_CHECKSUMS
-          @checksums[key] = digest
-        end
+        @lock.synchronize { remember(key, digest) }
         [:ok, digest]
+      end
+
+      # Tells the session that the file it knew as +info+ now has the path
+      # +path+. Its checksum is kept, or a large file would have to be read
+      # again only for having a new name.
+      def renamed(info, path)
+        now = FileInfo.new(path)
+        return unless now.regular? && now.same_content_as?(info)
+
+        @lock.synchronize do
+          digest = @checksums.delete(info.content_key)
+          remember(now.content_key, digest) if digest
+        end
+      rescue SystemCallError
+        nil # gone again already, so there is nothing to remember
       end
 
       # Which files of the folder, as it is right now, have the same content —
@@ -185,11 +197,19 @@ module FileOrganizer
       # is quick however large they are. Gives { generation:, pending:
       # [FileInfo], groups: [[FileInfo]], truncated: }; see Duplicates.groups
       # for the order.
-      def duplicates
+      #
+      # With +fresh+, the checksums of these files are forgotten first, so that
+      # all of them are read anew. What a checksum is remembered against is the
+      # size and the dates of a file, and there are ways to write to one that
+      # show in neither.
+      def duplicates(fresh: false)
         directory, generation = @lock.synchronize { [@directory, @generation] }
         entries, truncated = Directory.entries(directory, limit: MAX_ENTRIES)
         candidates = Duplicates.candidates(entries)
-        known = @lock.synchronize { candidates.to_h { |info| [info, recall(info.content_key)] } }
+        known = @lock.synchronize do
+          candidates.each { |info| @checksums.delete(info.content_key) } if fresh
+          candidates.to_h { |info| [info, recall(info.content_key)] }
+        end
         { generation: generation, truncated: truncated,
           pending: candidates.reject { |info| known[info] },
           groups: Duplicates.groups(candidates) { |info| known[info] } }
@@ -206,6 +226,12 @@ module FileOrganizer
       end
 
       private
+
+      # Makes room for one more checksum. Call with the lock held.
+      def remember(key, digest)
+        @checksums.shift while @checksums.size >= MAX_CHECKSUMS
+        @checksums[key] = digest
+      end
 
       # A remembered checksum, or nil. What was last asked for is the last to
       # be forgotten. Call with the lock held.

@@ -1522,6 +1522,48 @@ class TestGuiAppDuplicates < Minitest::Test
     assert_operator Gui::Session::MAX_CHECKSUMS, :>=, Gui::Session::MAX_ENTRIES
   end
 
+  # Reading a large file again for its new name alone could take minutes.
+  def test_a_renamed_file_need_not_be_read_again
+    %w[a.txt b.txt].each { |name| write(name, "same\n") }
+    check("a.txt", "b.txt")
+    post("/api/rename", { "id" => id("b.txt"), "name" => "new.txt" })
+    result = duplicates
+
+    assert_empty result["pending"]
+    assert_equal([%w[a.txt new.txt]], result["groups"].map { |group| names(group) })
+  end
+
+  def test_a_file_that_was_never_read_is_not_known_by_its_new_name_either
+    %w[a.txt b.txt].each { |name| write(name, "same\n") }
+    check("a.txt")
+    post("/api/rename", { "id" => id("b.txt"), "name" => "new.txt" })
+
+    assert_equal(%w[new.txt], duplicates["pending"].map { |file| file["name"] })
+  end
+
+  def test_a_renamed_file_that_changed_meanwhile_has_to_be_read_again
+    %w[a.txt b.txt].each { |name| write(name, "same\n") }
+    check("a.txt", "b.txt")
+    before = session.find(id("b.txt"))
+    File.rename(path("b.txt"), path("new.txt"))
+    File.binwrite(path("new.txt"), "else\n")
+    File.utime(0, 0, path("new.txt"))
+    session.renamed(before, path("new.txt"))
+
+    assert_equal(%w[new.txt], duplicates["pending"].map { |file| file["name"] })
+  end
+
+  # Not every change shows in the size and the dates of a file.
+  def test_a_search_from_scratch_trusts_nothing_it_remembers
+    %w[a.txt b.txt].each { |name| write(name, "same\n") }
+    check("a.txt", "b.txt")
+    fresh = json(get("/api/duplicates?generation=#{session.generation}&fresh=1"))
+
+    assert_equal(%w[a.txt b.txt], fresh["pending"].map { |file| file["name"] })
+    assert_empty fresh["groups"]
+    assert_equal 2, duplicates["pending"].size
+  end
+
   # What is in the folder now outlives what was checked in an earlier one.
   def test_what_the_groups_rest_on_is_not_the_first_to_be_forgotten
     %w[a.txt b.txt].each { |name| write(name, "same\n") }

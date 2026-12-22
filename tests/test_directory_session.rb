@@ -36,6 +36,19 @@ module DirectorySessionTest
   end
 end
 
+class TestContentKey < Minitest::Test
+  include DirectorySessionTest
+
+  # The listing gives a name in the encoding of the file system and an id gives
+  # it in UTF-8. In a locale other than UTF-8 those are different strings.
+  def test_it_does_not_depend_on_the_encoding_of_the_name
+    file = write("caf\u00E9.txt")
+
+    assert_equal FileInfo.new(file.dup.force_encoding("UTF-8")).content_key,
+                 FileInfo.new(file.dup.force_encoding("US-ASCII")).content_key
+  end
+end
+
 class TestDirectoryEntries < Minitest::Test
   include DirectorySessionTest
 
