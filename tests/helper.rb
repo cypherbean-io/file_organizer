@@ -116,7 +116,7 @@ end
 # A test that hangs would hold up the whole run until somebody ends it, and
 # then nobody could tell which one it was, or where it got stuck.
 module EndOfPatience
-  SECONDS = 50
+  SECONDS = 100
 
   def before_setup
     @impatient = Thread.new do

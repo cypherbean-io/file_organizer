@@ -59,6 +59,7 @@ class TestRecycleBinLimits < Minitest::Test
   ensure
     detach = write("detach.txt", "select vdisk file=\"#{image}\"\r\ndetach vdisk")
     system("diskpart", "/s", detach.tr("/", "\\"), out: File::NULL)
+    File.unlink(image)
   end
 
   def diskpart(*commands)

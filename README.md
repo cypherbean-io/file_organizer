@@ -251,10 +251,11 @@ created/modified/accessed times, hidden/executable/symlink status.
   name is only touched once PowerShell has reported to be done with the file.
   That holds when the program is stopped in the middle, too: PowerShell is
   stopped first, and unless it is certain to have ended the second name stays.
-  As it takes a second or more to start, PowerShell then waits for more files.
-  It is ended after half a minute without any, and when the program ends. On
-  disks that know no second names, such as exFAT ones, a file only goes if it
-  is sure to fit.
+  Starting PowerShell takes far longer than moving a file, so it then waits for
+  more files. It is ended after half a minute without any, and when the program
+  ends. On disks that know no second names, such as exFAT ones, a file only
+  goes if it is sure to fit, and each one gets a PowerShell of its own: one
+  that has been running for a while goes by the settings from before.
 - **No file is mistaken for its neighbour** — Windows drops a dot or a space at
   the end of a name, so that whatever is asked for a file called `notes.txt.`
   would happen to `notes.txt`. Such a file is not listed there, and it is not
