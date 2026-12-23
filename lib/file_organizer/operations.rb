@@ -163,8 +163,9 @@ module FileOrganizer
       parts.map(&:b).join.force_encoding(Encoding::UTF_8)
     end
 
+    # Looks at the path as it is: File.basename drops them on Windows as well.
     def mistakable?(path)
-      windows? && WINDOWS_DROPS.match?(File.basename(path).b)
+      windows? && WINDOWS_DROPS.match?(path.b)
     end
 
     def mistakable(path)

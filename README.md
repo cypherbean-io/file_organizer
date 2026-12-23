@@ -251,7 +251,7 @@ created/modified/accessed times, hidden/executable/symlink status.
   fit.
 - **No file is mistaken for its neighbour** — Windows drops a dot or a space at
   the end of a name, so that whatever is asked for a file called `notes.txt.`
-  would happen to `notes.txt`. Such a file is listed there, but it is not
+  would happen to `notes.txt`. Such a file is not listed there, and it is not
   renamed, copied, moved or deleted.
 - **Terminal escape protection** — file names, metadata tags, text
   previews, and system error messages (which quote the path) are sanitized

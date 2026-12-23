@@ -98,6 +98,7 @@ class TestRecycleBinLimits < Minitest::Test
     run!("cmd", "/c", "copy", neighbour.tr("/", "\\"), "\\\\?\\#{path('notes.txt.').tr('/', '\\')}")
     assert_includes Dir.children(@dir), "notes.txt."
 
+    assert_equal ["notes.txt"], FileOrganizer::Directory.entries(@dir).first.map(&:name)
     [Operations.trash(path("notes.txt.")), Operations.delete(path("notes.txt."))].each do |result|
       puts "    #{name}: #{result.message}"
       assert result.error?

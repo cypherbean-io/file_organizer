@@ -1265,7 +1265,16 @@ class TestOperationsNamesThatWindowsChanges < Minitest::Test
     assert_empty Dir.children(path("dest"))
   end
 
+  # Its row would show the neighbour, and every button would act on that one.
+  def test_such_a_file_is_not_listed
+    ["notes.txt", "notes.txt.", "notes.txt "].each { |name| write(name) }
+    entries, = Operations.stub(:windows?, true) { FileOrganizer::Directory.entries(@dir) }
+
+    assert_equal ["notes.txt"], entries.map(&:name)
+  end
+
   def test_elsewhere_it_is_a_name_like_any_other
+    not_on :windows, because: "Windows cannot make such a name"
     write("notes.txt", "keep me\n")
     write("notes.txt.", "delete me\n")
 

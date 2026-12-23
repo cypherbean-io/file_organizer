@@ -117,6 +117,7 @@ module FileOrganizer
 
         name = Gui.decode_id(match[2])
         return Lookup.new(error: :missing) if name.nil? || !Operations.single_component?(name)
+        return Lookup.new(error: :missing) if Operations.mistakable?(name)
 
         directory, current = @lock.synchronize { [@directory, @generation] }
         return Lookup.new(error: :stale) unless match[1].to_i(36) == current

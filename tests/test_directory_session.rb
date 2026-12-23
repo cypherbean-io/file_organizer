@@ -292,6 +292,14 @@ class TestGuiSessionFind < Minitest::Test
     assert_equal file, info.path
   end
 
+  # Windows would answer with the file "notes.txt".
+  def test_a_name_that_windows_takes_for_another_ones_reaches_no_file
+    write("notes.txt.")
+    id = session.id_for("notes.txt.")
+
+    assert_equal :missing, FileOrganizer::Operations.stub(:windows?, true) { session.lookup(id).error }
+  end
+
   def test_resolves_a_name_that_is_not_valid_utf8
     not_on :windows, :mac, because: "names are always valid text there"
     name = write_invalid_utf8_name
