@@ -202,6 +202,23 @@ class TestTrashFreedesktop < Minitest::Test
     Thread.current[:flush_hook] = nil
   end
 
+  # Some file systems number a file anew when it is renamed.
+  def test_a_file_that_arrives_under_another_number_keeps_its_record
+    renumbering = lambda do |from, to, _|
+      File.write(to, File.read(from))
+      File.unlink(from)
+    end
+    [-> {}, -> { raise Interrupt }].each do |ending|
+      moving = ->(*names) { renumbering.call(*names) && ending.call }
+      Operations.stub(:rename_without_clobber, moving) { Freedesktop.put(write("notes.txt")) }
+    rescue Interrupt
+      nil
+    end
+
+    assert_equal ["notes.2.txt", "notes.txt"], Dir.children(trash("files")).sort
+    assert_equal ["notes.2.txt.trashinfo", "notes.txt.trashinfo"], Dir.children(trash("info")).sort
+  end
+
   # Between the two halves of the move the file has both names.
   def test_an_interrupted_move_leaves_nothing_behind
     file = write("notes.txt", "keep me\n")

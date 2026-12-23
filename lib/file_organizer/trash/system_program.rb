@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "json"
-require "open3"
 
 module FileOrganizer
   module Trash
@@ -18,6 +17,9 @@ module FileOrganizer
       # For what it wrote to arrive once it has ended, and for it to end once
       # it has been stopped.
       LAST_WORDS_SECONDS = 5
+
+      # Between two looks at whether it has ended.
+      PAUSE_SECONDS = 0.02
 
       def initialize(*command)
         @command = command
@@ -51,74 +53,93 @@ module FileOrganizer
       end
 
       # Returns what it wrote to its output and to its error output. The end of
-      # our thread only cuts the conversation short, never the start or the
-      # stop of the program.
+      # our thread only cuts the wait short, never the start or the stop of the
+      # program.
       def run(question, timeout)
+        helpers = []
         Thread.handle_interrupt(Object => :never) do
-          *streams, process = start
-          Thread.handle_interrupt(Object => :immediate) { converse(*streams, process, question, timeout) }
+          input, *answers = start
+          Thread.handle_interrupt(Object => :immediate) do
+            helpers = [helper { hand_over(input, question) }, *answers.map { |answer| helper { answer.read } }]
+            wait(helpers, timeout)
+          end
+          helpers.drop(1).map(&:value)
         ensure
-          @ended = stop(process) if process
-          streams&.each(&:close)
+          stop
+          helpers.each(&:kill)
+          # Closing a stream that is still being read could take forever.
+          [input, *answers].compact.each(&:close) if helpers.all? { |helper| helper.join(LAST_WORDS_SECONDS) }
         end
       end
 
+      # Returns our ends of its input, its output and its error output.
+      # Nothing waits for it in the background, as Open3 would have it: Ruby
+      # does not quit before that has ended.
       def start
         @ended = false
-        Open3.popen3(*@command).each { |part| part.binmode if part.is_a?(IO) }
+        pipes = Array.new(3) { IO.pipe(binmode: true) }
+        theirs = [pipes[0].first, pipes[1].last, pipes[2].last]
+        @pid = Process.spawn(*@command, in: theirs[0], out: theirs[1], err: theirs[2])
+        theirs.each(&:close)
+        [pipes[0].last, pipes[1].first, pipes[2].first]
       rescue SystemCallError => e
         @ended = true # it never began
+        pipes&.flatten&.each(&:close)
         raise unless e.is_a?(Errno::ENOENT) || e.is_a?(Errno::EACCES)
 
         program = @command.grep(String).first
         raise Unavailable, "#{File.basename(program)}, which is needed to reach it, cannot be started"
       end
 
-      def converse(stdin, stdout, stderr, process, question, timeout)
-        readers = [stdout, stderr].map { |stream| Thread.new { stream.read } }
-        hand_over(stdin, question)
-        unless process.join(timeout) && readers.all? { |reader| reader.join(LAST_WORDS_SECONDS) }
-          raise Failed, "the system did not answer within #{timeout} seconds"
+      def helper
+        Thread.new do
+          Thread.current.report_on_exception = false
+          yield
         end
-
-        readers.map(&:value)
-      ensure
-        readers&.each { |reader| reader.kill.join }
       end
 
-      def hand_over(stdin, question)
-        stdin.write(question.b)
-        stdin.close
-      rescue Errno::EPIPE # it ended without reading: its answer says why
+      def hand_over(input, question)
+        input.write(question.b)
+        input.close
+      rescue Errno::EPIPE, Errno::EINVAL # it ended without reading: its answer says why
         nil
       end
 
-      # Returns whether the program is certain to have ended. The thread that
-      # waits for it cannot be relied on for that: when we are being stopped
-      # ourselves, so is that thread.
-      def stop(process)
-        return true if !process.alive? && process.value
+      def wait(helpers, timeout)
+        return if ended_within?(timeout) && helpers.all? { |helper| helper.join(LAST_WORDS_SECONDS) }
 
-        kill(process.pid)
-        deadline = now + LAST_WORDS_SECONDS
-        until reaped?(process.pid)
+        raise Failed, "the system did not answer within #{timeout} seconds"
+      end
+
+      def stop
+        return if @ended || @pid.nil?
+
+        begin
+          Process.kill(:KILL, @pid)
+        rescue SystemCallError # it is ending, or cannot be stopped
+          nil
+        end
+        ended_within?(LAST_WORDS_SECONDS)
+      end
+
+      def ended_within?(seconds)
+        deadline = now + seconds
+        until look_whether_it_ended
           return false if now > deadline
 
-          sleep 0.01
+          sleep PAUSE_SECONDS
         end
         true
       end
 
-      def kill(pid)
-        Process.kill(:KILL, pid)
-      rescue Errno::ESRCH, Errno::EPERM # it is ending, or cannot be stopped
-        nil
-      end
-
-      def reaped?(pid)
-        !Process.wait(pid, Process::WNOHANG).nil?
-      rescue Errno::ECHILD
-        true
+      # Its number can belong to another program once this has seen it end, so
+      # that is not to be missed.
+      def look_whether_it_ended
+        Thread.handle_interrupt(Object => :never) do
+          @ended ||= !Process.wait(@pid, Process::WNOHANG).nil?
+        rescue Errno::ECHILD
+          @ended = true
+        end
       end
 
       def now

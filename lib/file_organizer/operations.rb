@@ -88,6 +88,10 @@ module FileOrganizer
         return failure(path, "Invalid name: no path separators, control characters, '.' or '..'.")
       end
 
+      if mistakable?(new_name)
+        return failure(path, "Invalid name: Windows drops a dot or a space at the end of a name.")
+      end
+
       return success(path, "The name is unchanged — nothing to do.") if new_name == File.basename(path)
 
       target = File.join(File.dirname(path), new_name)

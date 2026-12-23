@@ -76,14 +76,18 @@ class TestOperationsRename < Minitest::Test
   # not valid UTF-8. The checks are byte-wise now, so such a name is judged
   # on its bytes instead of crashing the caller.
   def test_names_that_are_not_valid_utf8_are_judged_byte_wise
-    not_on :mac, because: "names are always valid text there"
     file = write("before.txt")
     rejected = ["caf\xE9\n.txt", "\xFF\x01".b, "c1\xC2\x9B[31m".b, "\xC2\x85".b]
     rejected.each do |name|
       result = Operations.check_rename(file, name)
       assert result.error?, name.inspect
     end
+    assert Operations.check_rename(file, "caf\xE9.txt").ready?
+  end
 
+  def test_a_file_can_be_given_a_name_that_is_not_valid_utf8
+    not_on :mac, because: "names are always valid text there"
+    file = write("before.txt")
     accepted = "caf\xE9.txt"
     refute accepted.valid_encoding?
     result = Operations.rename(file, accepted)
@@ -1263,6 +1267,18 @@ class TestOperationsNamesThatWindowsChanges < Minitest::Test
 
     assert_equal "keep me\n", File.read(path("notes.txt"))
     assert_empty Dir.children(path("dest"))
+  end
+
+  # Windows would make it "report", and the program would look for "report.".
+  def test_no_file_is_given_such_a_name
+    file = write("notes.txt", "keep me\n")
+    ["report.", "report "].each do |name|
+      result = Operations.stub(:windows?, true) { Operations.rename(file, name) }
+
+      assert result.error?
+      assert_includes result.message, "Windows drops a dot or a space"
+    end
+    assert_equal ["notes.txt"], Dir.children(@dir)
   end
 
   # Its row would show the neighbour, and every button would act on that one.

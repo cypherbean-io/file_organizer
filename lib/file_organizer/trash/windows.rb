@@ -28,14 +28,8 @@ module FileOrganizer
 
       module_function
 
-      # Only the wait for Windows can be cut short by the end of our thread
-      # (see SystemProgram). Ctrl-C can come at any time, which is why the
-      # second name is known before it is made.
       def put(path)
-        Thread.handle_interrupt(Object => :never) { put_safely(File.expand_path(path)) }
-      end
-
-      def put_safely(path)
+        path = File.expand_path(path)
         mode = File.lstat(path).mode
         program = SystemProgram.new(*command)
         spare = File.join(File.dirname(path), ".file_organizer-#{SecureRandom.hex(8)}.keep")

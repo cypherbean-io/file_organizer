@@ -49,15 +49,13 @@ module FileOrganizer
       # never settle on the same one.
       def store(path, trash, origin)
         text = "[Trash Info]\nPath=#{escape(origin)}\nDeletionDate=#{Time.now.strftime('%Y-%m-%dT%H:%M:%S')}\n"
-        entry = File.lstat(path)
         (1..NAMES).each do |number|
           name = name_in_trash(File.basename(path), number)
           target = join(trash, "files", name)
           next if Operations.present?(target)
 
-          moved = with_record(join(trash, "info", name + RECORD), text, target, entry) do
+          moved = with_record(join(trash, "info", name + RECORD), text, path, target) do
             Operations.rename_without_clobber(path, target, false)
-            true
           ensure
             # Interrupted halfway, the file has both names.
             Operations.discard(target) if Operations.same_entry?(path, target)
@@ -67,28 +65,23 @@ module FileOrganizer
         raise Failed, "no free name was found in the Trash"
       end
 
-      # Runs the block, which is to move the file +entry+ to +target+. False
-      # if one of the two names turned out to be taken. However this ends, the
-      # record only stays if the file has arrived.
-      def with_record(record, text, target, entry)
-        created = false
+      # Runs the block, which is to move +path+ to +target+. False if one of
+      # the two names turned out to be taken. However this ends, the record
+      # only stays if the file has arrived.
+      def with_record(record, text, path, target)
+        created = arrived = false
         File.open(record, File::WRONLY | File::CREAT | File::EXCL | SafeFile::NOFOLLOW, 0o600) do |file|
           created = true
           file.write(text)
           file.flush
         end
         yield
+        arrived = true
       rescue Errno::EEXIST
         false
       ensure
-        Operations.discard(record) if created && !arrived?(target, entry)
-      end
-
-      def arrived?(target, entry)
-        there = File.lstat(target)
-        there.dev == entry.dev && there.ino == entry.ino
-      rescue SystemCallError
-        false
+        arrived ||= Operations.present?(target) && !Operations.present?(path)
+        Operations.discard(record) if created && !arrived
       end
 
       # The same name if it is free, then with a number. It only has to be

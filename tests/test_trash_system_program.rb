@@ -75,6 +75,27 @@ class TestTrashSystemProgram < Minitest::Test
     end
   end
 
+  # Stuck on a network drive, say. In a process of its own, as this is about
+  # how that one ends.
+  def test_a_program_that_cannot_be_stopped_does_not_keep_us_from_quitting
+    code = <<~RUBY
+      require #{File.expand_path('../lib/file_organizer', __dir__).dump}
+      program = FileOrganizer::Trash::SystemProgram
+      program.send(:remove_const, :LAST_WORDS_SECONDS)
+      program::LAST_WORDS_SECONDS = 0.3
+      Process.define_singleton_method(:kill) { |*| 1 }
+      asked = program.new(#{RbConfig.ruby.dump}, "-e", "sleep 6")
+      Thread.new { asked.ask("") }
+      sleep 0.5
+      at_exit { puts asked.ended? }
+    RUBY
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    answer = IO.popen([RbConfig.ruby, "-e", code], &:read)
+
+    assert_equal "false\n", answer
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5
+  end
+
   def test_a_program_has_ended_once_it_has_answered_or_could_not_be_started
     done = program("puts JSON.generate(ok: true)")
     done.ask("")

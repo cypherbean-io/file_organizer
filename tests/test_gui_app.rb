@@ -590,16 +590,15 @@ class TestGuiAppWrites < Minitest::Test
   end
 
   def test_the_names_of_missing_folders_are_sanitized
-    not_on :mac, because: "macOS drops invisible characters from such a path"
     write("report.txt")
-    result = json(post("/api/copy", { "id" => id("report.txt"), "destination" => path("a\u202Eb") }))
+    result = json(post("/api/copy", { "id" => id("report.txt"), "destination" => path("a#{TURNING}b") }))
 
-    assert_equal ["#{@dir}/a\\u{202E}b"], result["folders"]
+    assert_equal ["#{@dir}/a#{TURNING_SHOWN}b"], result["folders"]
 
-    agreed = json(post("/api/copy", { "id" => id("report.txt"), "destination" => path("a\u202Eb"),
+    agreed = json(post("/api/copy", { "id" => id("report.txt"), "destination" => path("a#{TURNING}b"),
                                       "createFolders" => result["folders"] }))
     assert_equal "ok", agreed["status"], agreed["message"]
-    assert_path_exists path("a\u202Eb/report.txt")
+    assert_path_exists path("a#{TURNING}b/report.txt")
   end
 
   def test_a_short_destination_is_inside_the_folder_being_reviewed

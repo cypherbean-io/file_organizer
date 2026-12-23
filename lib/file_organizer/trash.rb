@@ -25,10 +25,25 @@ module FileOrganizer
     # has to be gone from its place for this to count as done.
     def put(path)
       before = File.lstat(path)
-      location = system.put(path)
+      location = undisturbed { system.put(path) }
       raise Failed, "the system reported success, but the file is still there" if there?(path, before)
 
       location
+    end
+
+    # Runs the block so that it can finish what it has begun, or undo it,
+    # whether we are stopped by Ctrl-C, even pressed repeatedly, or by the end
+    # of our thread. Only the wait for another program is then cut short (see
+    # SystemProgram). It takes a thread of its own, as nothing can hold back a
+    # Ctrl-C in the main one.
+    def undisturbed(&block)
+      work = Thread.new do
+        Thread.current.report_on_exception = false # +value+ raises it
+        Thread.handle_interrupt(Object => :never, &block)
+      end
+      work.value
+    ensure
+      work&.kill&.join
     end
 
     def system

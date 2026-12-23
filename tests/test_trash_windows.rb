@@ -30,7 +30,11 @@ class TestTrashWindows < Minitest::Test
   # Moves the file to the Recycle Bin with +windows+ answering in the place of
   # Windows.
   def put(windows, file: @file, ended: true)
-    FileOrganizer::Trash::SystemProgram.stub(:new, ->(*) { Program.new(windows, ended) }) { Windows.put(file) }
+    FileOrganizer::Trash::SystemProgram.stub(:new, ->(*) { Program.new(windows, ended) }) { ask_windows(file) }
+  end
+
+  def ask_windows(file)
+    FileOrganizer::Trash.stub(:system, Windows) { FileOrganizer::Trash.put(file) }
   end
 
   def recycled
@@ -163,7 +167,7 @@ class TestTrashWindows < Minitest::Test
     slow = "file = JSON.parse($stdin.read)['path'].tr(92.chr, '/'); sleep 0.6; File.unlink(file); puts JSON.generate(deleted: true)"
     [0.0, 0.2, 0.5, 0.7].each do |wait|
       Windows.stub(:command, [RbConfig.ruby, "-rjson", "-e", slow]) do
-        moving = Thread.new { Windows.put(@file) }
+        moving = Thread.new { ask_windows(@file) }
         moving.report_on_exception = false
         sleep wait
         moving.kill
@@ -192,15 +196,39 @@ class TestTrashWindows < Minitest::Test
     assert_equal 1, [@file, File.join(@bin, "$R1.txt")].count { |name| File.exist?(name) }
   end
 
-  def test_ctrl_c_while_the_second_name_is_made_leaves_nothing_behind
-    link = File.method(:link)
-    interrupted = lambda do |from, to|
-      link.call(from, to)
-      raise Interrupt
-    end
-    File.stub(:link, interrupted) { assert_raises(Interrupt) { put(->(_) { flunk "asked Windows" }) } }
+  # At the moments when the second name is made and dropped, and again while
+  # the first Ctrl-C is still being dealt with.
+  def test_ctrl_c_leaves_nothing_behind_however_often_it_is_pressed
+    [[:link, 1], [:link, 3], [:unlink, 1], [:unlink, 3]].each do |step, times|
+      original = File.method(step)
+      pressed = lambda do |*names|
+        times.times do
+          Process.kill(:INT, Process.pid)
+          sleep 0.05
+        end
+        original.call(*names)
+      end
+      stopped = stopped_by_ctrl_c? do
+        File.stub(step, pressed) { put(->(_) { { "unavailable" => "switched off" } }) }
+      end
 
-    assert_untouched
+      assert stopped
+      assert_untouched
+    end
+  end
+
+  # Also waits for the presses that come after the first, which would stop the
+  # tests themselves.
+  def stopped_by_ctrl_c?
+    yield
+    false
+  rescue Interrupt
+    begin
+      sleep 0.3
+    rescue Interrupt
+      retry
+    end
+    true
   end
 
   # A virus scanner may be reading the file, say.

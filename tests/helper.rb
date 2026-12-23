@@ -49,6 +49,10 @@ module OrganizerTest
   # does allow the one that turns the direction of writing around.
   GARBLING, GARBLING_SHOWN = WINDOWS ? ["\u202E", "\\u{202E}"] : ["\e[2J", "\\x1B[2J"]
 
+  # A character that turns text around, to disguise a name with. macOS drops
+  # the older one of the two from a path.
+  TURNING, TURNING_SHOWN = MAC ? ["\u2067", "\\u{2067}"] : ["\u202E", "\\u{202E}"]
+
   def setup
     @dir = Dir.mktmpdir("file_organizer_test", SCRATCH)
   end
