@@ -64,15 +64,21 @@ module FileOrganizer
       # Dropping a name takes the write protection off the file, which is one
       # and the same under both.
       def finish(location, spare)
-        raise Failed, "it is not where Windows says" unless Operations.same_entry?(location, spare)
+        raise Failed, "it is not where Windows says" unless same_file?(location, spare)
 
         protected_mode = File.stat(spare).mode & 0o222 == 0
         File.unlink(spare)
         File.chmod(0o444, location) if protected_mode
       end
 
+      # Unlike the numbers in File::Stat, this also holds for very long paths.
+      def same_file?(path, spare)
+        !File.symlink?(path) && File.identical?(path, spare)
+      end
+
+      # Only gives the file its old name if that is free.
       def put_back(path, spare)
-        return Operations.discard(spare) if Operations.same_entry?(path, spare)
+        return Operations.discard(spare) if same_file?(path, spare)
 
         Operations.put_in_place(spare, path, replace: false)
       rescue Errno::EEXIST

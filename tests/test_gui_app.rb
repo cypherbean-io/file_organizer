@@ -317,7 +317,19 @@ class TestGuiAppListing < Minitest::Test
   # invalid UTF-8 must reach the page defanged, while the id still names the
   # file exactly.
   def test_names_are_sanitized_and_their_ids_still_reach_the_file
-    names = ["bell\a.txt", "esc\e[2J.txt", "rlo‮gnp.exe", "caf\xE9.txt".b]
+    listed = assert_listed_safely("odd#{GARBLING}.txt", "rlo\u202Egnp.exe")
+
+    assert_includes listed, "odd#{GARBLING_SHOWN}.txt"
+    assert_includes listed, "rlo\\u{202E}gnp.exe"
+  end
+
+  def test_a_name_that_is_not_valid_text_is_listed_and_its_id_still_reaches_the_file
+    assert_includes assert_listed_safely("bell\a.txt", "caf\xE9.txt".b), "caf?.txt"
+  end
+
+  # Returns the names as they are shown, once every one of them has been found
+  # harmless and its id to lead to that very file.
+  def assert_listed_safely(*names)
     names.each { |name| File.binwrite(File.join(@dir.b, name.b), "content of #{name.b.inspect}") }
 
     response = get("/api/files")
@@ -334,11 +346,7 @@ class TestGuiAppListing < Minitest::Test
       assert_equal "ok", hash["status"]
       assert_equal Digest::SHA256.file(File.join(@dir.b, raw.b)).hexdigest, hash["sha256"]
     end
-    listed = files.map { |summary| summary["name"] }
-    assert_includes listed, "bell\\x07.txt"
-    assert_includes listed, "esc\\x1B[2J.txt"
-    assert_includes listed, "rlo\\u{202E}gnp.exe"
-    assert_includes listed, "caf?.txt"
+    files.map { |summary| summary["name"] }
   end
 
   def test_summaries_flag_content_that_disagrees_with_the_extension

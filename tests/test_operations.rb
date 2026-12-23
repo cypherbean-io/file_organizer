@@ -1189,12 +1189,12 @@ class TestOperationsTrash < Minitest::Test
   # It says so, and that is all: nothing is deleted in its place.
   def test_without_a_trash_the_file_stays
     file = write("notes.txt")
-    result = without_a_trash { Operations.trash(file) }
+    result, name = without_a_trash { [Operations.trash(file), Trash.name] }
 
     assert result.no_trash?
     refute result.ok?
     assert_equal file, result.path
-    assert_equal "notes.txt cannot go to the #{Trash.name}: the disk it is on has no Trash.", result.message
+    assert_equal "notes.txt cannot go to the #{name}: the disk it is on has no Trash.", result.message
     assert_path_exists file
   end
 

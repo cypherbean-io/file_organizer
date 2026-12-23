@@ -43,13 +43,14 @@ class TestRecycleBinLimits < Minitest::Test
   # Runs the block with a disk that knows no second names for files, as most
   # USB sticks and many external disks do not.
   def with_exfat_disk
-    image = path("disk.vhd").tr("/", "\\")
+    image = "#{@dir[0, 2]}\\file_organizer_test.vhd"
     diskpart("create vdisk file=\"#{image}\" maximum=100", "select vdisk file=\"#{image}\"", "attach vdisk",
              "create partition primary", "format fs=exfat quick label=test", "assign letter=V")
     FileUtils.mkdir_p("V:/photos")
     yield "V:/photos/notes.txt"
   ensure
-    diskpart("select vdisk file=\"#{image}\"", "detach vdisk")
+    detach = write("detach.txt", "select vdisk file=\"#{image}\"\r\ndetach vdisk")
+    system("diskpart", "/s", detach.tr("/", "\\"), out: File::NULL)
   end
 
   def diskpart(*commands)
@@ -138,6 +139,7 @@ class TestRecycleBinLimits < Minitest::Test
     end
 
     assert_equal "keep me\n", File.read(kept)
+    assert_empty Dir.children(folder) - [File.basename(file)]
   end
 
   def test_a_file_in_use

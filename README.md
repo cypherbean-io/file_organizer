@@ -2,7 +2,8 @@
 
 An interactive, offline tool for reviewing and organizing the files in a
 directory. For each file it shows detailed information, then lets you
-open/view it, rename it, copy or move it to another directory, or delete it.
+open/view it, rename it, copy or move it to another directory, move it to the
+Trash, or delete it for good.
 
 There are two interfaces over the same core: a terminal one that walks the
 files one at a time, and a **graphical one** that runs in your browser.
@@ -29,7 +30,7 @@ folders from the page.
 | Option | Description |
 | --- | --- |
 | `-m`, `--mode MODE` | `general` (default), `photo`, or `audio` |
-| `--read-only` | Inspect only: rename, copy, move, delete and open are all disabled |
+| `--read-only` | Inspect only: rename, copy, move, delete (to the Trash or for good) and open are all disabled |
 | `--dry-run` | Prompt as usual, but report what each action *would* do and change nothing |
 | `-g`, `--gui` | Open the graphical interface in your browser |
 | `-p`, `--port PORT` | GUI port (default: an unused port chosen by the OS) |
@@ -61,7 +62,8 @@ folders from the page.
 | `r` | Rename (same directory) | `y/N`, defaulting to no |
 | `c` | Copy to another directory, creating it if needed | `y/N`; typed `yes` to overwrite |
 | `m` | Move to another directory, creating it if needed | `y/N`; typed `yes` to overwrite |
-| `d` | Delete | typed `yes` |
+| `d` | Move to the Trash (Recycle Bin on Windows) | `y/N`, defaulting to no |
+| `p` | Delete permanently | typed `yes` |
 | `h` | Show SHA-256 checksum | — |
 | `n` / Enter | Next file | — |
 | `q` | Quit | — |
@@ -72,7 +74,7 @@ wherever the program was started from. The last six destinations are offered aga
 stops: by number in the terminal, as buttons in the page. They are kept in
 memory only, and a picked one is confirmed like any other.
 
-Each key is matched in full: `d` and `delete` both delete, but a word that
+Each key is matched in full: `d` and `delete` do the same, but a word that
 merely starts with an action letter (`done`, `move it later`) is rejected as
 unrecognized rather than being run.
 
@@ -101,7 +103,7 @@ The page shows the whole folder at once:
   it has no preview.
 - **Inspect** — the same file information the terminal shows, plus the photo
   or audio metadata for images and audio, and SHA-256 on request.
-- **Act** — open, rename, copy, move and delete, with the same rules and
+- **Act** — open, rename, copy, move, move to the Trash and delete, with the same rules and
   confirmations as the terminal interface.
 - **Select several files** — tick their boxes, in the list or in the gallery,
   to copy or move them to one folder together. Shift-click takes a range, and
@@ -142,13 +144,20 @@ created/modified/accessed times, hidden/executable/symlink status.
 ## Safeguards against accidental changes
 
 - **Nothing is modified without being confirmed first.** Renaming, copying
-  and moving take a `y/N` answer that defaults to *no* — Enter, a stray
-  word, or end-of-input all decline. Deleting and overwriting take the full
-  word `yes` and nothing else.
+  and moving, to the Trash too, take a `y/N` answer that defaults to *no* —
+  Enter, a stray word, or end-of-input all decline. Deleting for good and
+  overwriting take the full word `yes` and nothing else.
+- **Deleting means the Trash, and the Trash never means deleting.** `d` moves
+  a file to the Trash of the system, from where it can be taken out again. If
+  there is none for it — on most network folders and some USB sticks, or
+  because the file is too big for the Recycle Bin — the file stays where it is
+  and the program says so. Deleting it for good is then offered as a question
+  of its own, which takes the word `yes`. A file only counts as moved once it
+  is gone from its folder.
 - **Menu keys are matched in full.** Typing anything that is not exactly an
   action key is refused, so a word that happens to begin with `d`, `m` or
   `r` cannot start a delete, a move or a rename.
-- **`--read-only`** disables rename, copy, move, delete *and* open (handing
+- **`--read-only`** disables rename, copy, move, the Trash, delete *and* open (handing
   a file to another application is a way to have it modified), leaving
   inspection, preview and checksums. Nothing in the directory can change.
 - **`--dry-run`** prompts exactly as a real session does and reports the
@@ -162,7 +171,7 @@ created/modified/accessed times, hidden/executable/symlink status.
   it starts. It never sends the confirmation to overwrite with them: a file
   whose name is taken stays where it is and is named afterwards. Agreeing to
   new folders holds until the first file is there; if they are missing again
-  after that, you are asked again. Opening, renaming, checksums and deleting
+  after that, you are asked again. Opening, renaming, checksums, the Trash and deleting
   are refused while files are selected, so that none of them can apply to a
   file you did not mean.
 - **Duplicates are only pointed out.** Files count as duplicates when their
@@ -222,6 +231,22 @@ created/modified/accessed times, hidden/executable/symlink status.
   cannot inject commands. On Windows, where `cmd.exe` re-parses its command
   line, a path containing characters it treats as syntax is refused rather
   than quoted and hoped for.
+- **The Trash is the system's own** — on Linux it is written to directly,
+  by the [rules the desktops share](https://specifications.freedesktop.org/trash/latest/):
+  a file only ever gets renamed into a Trash on its own disk, never copied,
+  and on other disks than your own a Trash that is a link or belongs to
+  someone else is not used. macOS and Windows are asked through a program
+  that comes with them (`osascript`, `powershell.exe`), started by its full
+  path so that nothing else of that name is run. The file's path is handed
+  over on standard input, as data; the command is always the same.
+- **Windows is not trusted to recycle** — it deletes a file for good, without
+  a word, when the Recycle Bin cannot take it. It is made to say beforehand
+  whether the file would be recycled, and stopped if not. Since it gets that
+  wrong for files that are too big, the file also has a second name in its
+  folder (`.file_organizer-….keep`, a hard link) until it has been seen in the
+  Recycle Bin; if Windows deleted it, it gets its old name back. On disks that
+  know no second names, such as exFAT ones, a file only goes if it is sure to
+  fit.
 - **Terminal escape protection** — file names, metadata tags, text
   previews, and system error messages (which quote the path) are sanitized
   before display. Control characters (including ESC),
@@ -269,7 +294,12 @@ ruby tests/all.rb
 Uses minitest from the standard library; no gems to install. The suite
 covers display sanitizing, every confirmation path, the refusal to write
 through a symlink, menu parsing, type detection, and the metadata parsers'
-behaviour on truncated and pathological files.
+behaviour on truncated and pathological files. GitHub runs it on Linux, macOS
+and Windows for every pull request, together with `tests/system/`: checks that
+change settings or mount disks, and so refuse to run anywhere else.
+
+On macOS and Windows the suite uses the real Trash. It takes out again what it
+put there.
 
 ### The graphical interface
 
@@ -305,14 +335,15 @@ of rules:
 - **Names and metadata are inserted as text, never as markup** — a file
   cannot inject anything into the page, just as it cannot inject terminal
   escape sequences into the terminal.
-- **The same confirmations** — deleting, overwriting, opening a file whose
-  extension disagrees with its content, and switching to a system or home
+- **The same confirmations** — deleting for good, overwriting, opening a file
+  whose extension disagrees with its content, and switching to a system or home
   folder each require typing `yes`, exactly as in the terminal, and creating
-  a folder takes a second click in a dialog that starts on Cancel. The server
+  a folder or moving a file to the Trash takes a click in a dialog that starts
+  on Cancel. No request to move a file to the Trash can delete it. The server
   checks it too: a request without it is refused, whatever the page does.
 - **The same modes** — `--read-only` and `--dry-run` work with `--gui`. In
   read-only mode the server refuses every request that would rename, copy,
-  move, delete or open a file, whatever the page sends; in a dry run each
+  move, trash, delete or open a file, whatever the page sends; in a dry run each
   action reports what it would have done and changes nothing.
 - **The same file operations** — the GUI calls the very `Operations` the
   terminal does, so it inherits every rule above: no write through a
@@ -338,7 +369,12 @@ lib/file_organizer/type_detector.rb    Magic-byte type detection
 lib/file_organizer/file_info.rb        Filesystem metadata
 lib/file_organizer/directory.rb        Listing and validating directories
 lib/file_organizer/viewer.rb           Open / preview
-lib/file_organizer/operations.rb       Validated rename / copy / move / delete
+lib/file_organizer/operations.rb       Validated rename / copy / move / trash / delete
+lib/file_organizer/trash.rb            Moving a file to the Trash of the system
+lib/file_organizer/trash/freedesktop.rb      Linux: the Trash that desktops share
+lib/file_organizer/trash/mac.rb              macOS: through osascript
+lib/file_organizer/trash/windows.rb          Windows: through PowerShell and windows.ps1
+lib/file_organizer/trash/system_program.rb   Asking a program of the system
 lib/file_organizer/recent_folders.rb   The last copy and move destinations
 lib/file_organizer/actions.rb          The prompts and confirmations around them
 lib/file_organizer/metadata/binary.rb        Bounds-checked binary readers

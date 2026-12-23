@@ -17,6 +17,16 @@ class TestSafeFile < Minitest::Test
     assert_equal content, SafeFile.read(write("raw.bin", content), 100)
   end
 
+  # Longer than what programs for Windows used to be limited to.
+  def test_a_file_with_a_very_long_path_can_be_read
+    folder = mkdir("long" * 30)
+    file = File.join(folder, "#{'notes' * 25}.txt")
+    File.binwrite(file, "keep me\n")
+
+    assert_operator file.size, :>, 260
+    assert_equal "keep me\n", SafeFile.read(file, 100), "#{File.lstat(file).ino} #{File.stat(file).ino}"
+  end
+
   def test_a_link_is_refused
     File.symlink(write("real.txt"), path("link.txt"))
 
