@@ -218,8 +218,10 @@ class TestTrashWindows < Minitest::Test
   end
 
   # Also waits for the presses that come after the first, which would stop the
-  # tests themselves.
+  # tests themselves. A shell that runs the tests in the background has them
+  # ignore Ctrl-C, so that is undone meanwhile.
   def stopped_by_ctrl_c?
+    before = trap("INT", "DEFAULT")
     yield
     false
   rescue Interrupt
@@ -229,6 +231,8 @@ class TestTrashWindows < Minitest::Test
       retry
     end
     true
+  ensure
+    trap("INT", before)
   end
 
   # A virus scanner may be reading the file, say.

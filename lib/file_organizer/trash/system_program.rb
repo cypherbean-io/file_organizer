@@ -29,6 +29,9 @@ module FileOrganizer
       # False while the program may still be at work. However +ask+ was left —
       # by an error, an interrupt, or the end of its thread — the program was
       # stopped first; this says whether that is certain to have worked.
+      #
+      # This is about the program itself. If it left the work to another one,
+      # that would go on, so none of the programs asked may do that.
       def ended?
         @ended
       end
@@ -60,7 +63,8 @@ module FileOrganizer
         Thread.handle_interrupt(Object => :never) do
           input, *answers = start
           Thread.handle_interrupt(Object => :immediate) do
-            helpers = [helper { hand_over(input, question) }, *answers.map { |answer| helper { answer.read } }]
+            helpers << helper { hand_over(input, question) }
+            answers.each { |answer| helpers << helper { answer.read } }
             wait(helpers, timeout)
           end
           helpers.drop(1).map(&:value)

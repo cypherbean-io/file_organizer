@@ -42,8 +42,18 @@ module FileOrganizer
         Thread.handle_interrupt(Object => :never, &block)
       end
       work.value
+    rescue ThreadError => e
+      raise Failed, e.message
     ensure
-      work&.kill&.join
+      finish(work) if work
+    end
+
+    # Its own error is not of interest here: +value+ has raised it, unless a
+    # Ctrl-C came first, and then that is what counts.
+    def finish(work)
+      work.kill.join
+    rescue StandardError
+      nil
     end
 
     def system

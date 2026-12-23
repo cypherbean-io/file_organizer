@@ -7,6 +7,9 @@
 #
 # It does not say so if the file is merely too big. With mustFit, for want of
 # another safeguard, it only goes ahead if the file is known to fit.
+#
+# All of this has to happen in this very process, not in another one started from
+# here: the file's second name is dropped once this process has ended.
 
 $ErrorActionPreference = 'Stop'
 

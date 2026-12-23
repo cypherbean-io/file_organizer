@@ -1222,6 +1222,34 @@ class TestOperationsTrash < Minitest::Test
     assert_equal "Moved notes.txt to the #{name}, but something was left behind.", result.message
   end
 
+  def test_a_computer_that_has_no_thread_to_spare_is_an_error
+    write("notes.txt", "keep me\n")
+    result = Thread.stub(:new, ->(*) { raise ThreadError, "can't create Thread" }) { Operations.trash(path("notes.txt")) }
+
+    assert result.error?
+    assert_includes result.message, "can't create Thread"
+    assert_equal "keep me\n", File.read(path("notes.txt"))
+  end
+
+  # Or the question whether to delete the file for good would follow.
+  def test_a_ctrl_c_counts_even_if_the_move_fails_at_that_moment
+    fails = Module.new { def self.put(_) = raise(FileOrganizer::Trash::Unavailable, "switched off") }
+    start = Thread.method(:new)
+    pressed_at_the_end = lambda do |&block|
+      start.call(&block).tap do |work|
+        work.define_singleton_method(:value) do
+          sleep 0.01 while alive?
+          Kernel.raise Interrupt # a thread has a raise of its own
+        end
+      end
+    end
+    file = write("notes.txt")
+
+    Trash.stub(:system, fails) do
+      Thread.stub(:new, pressed_at_the_end) { assert_raises(Interrupt) { Operations.trash(file) } }
+    end
+  end
+
   # The message of the system may quote a path in some other encoding.
   def test_an_error_about_an_odd_name_is_still_an_error
     refuses = Module.new { def self.put(path) = raise(Errno::EACCES, path.b) }
