@@ -1,6 +1,6 @@
-# Moves files to the Recycle Bin. Reads one line of JSON, { path, mustFit }, for
-# each from standard input and answers with another, until there are no more.
-# Loaded by windows.rb.
+# Moves files to the Recycle Bin. Reads one line of JSON for each from standard
+# input, { number, path, mustFit }, and answers with another, until there are no
+# more. Loaded by windows.rb.
 #
 # Windows deletes a file for good when it cannot recycle it, and says nothing.
 # So the shell is made to report the file before it acts (PreDeleteItem). It says
@@ -244,8 +244,13 @@ catch { Answer @{ unavailable = 'this computer does not let PowerShell reach it'
 
 $reader = New-Object IO.StreamReader([Console]::OpenStandardInput(), (New-Object Text.UTF8Encoding($false)))
 while ([FileOrganizer.Input]::Arrives()) {
-    try { $answer = Recycle ($reader.ReadLine() | ConvertFrom-Json) }
+    $question = $null
+    try {
+        $question = $reader.ReadLine() | ConvertFrom-Json
+        $answer = Recycle $question
+    }
     catch { $answer = @{ message = $_.Exception.GetBaseException().Message } }
+    $answer.number = $question.number
     $answer.more = $true
     Answer $answer
 }

@@ -3,19 +3,22 @@
 module FileOrganizer
   module Trash
     # A SystemProgram that can be asked again and again, for one that takes far
-    # longer to start than to do what it is asked. Each question is one line,
-    # and so is each answer, which is only given once the work is done. An
-    # answer that says +more+ means that it waits for the next question;
-    # otherwise it ends, and is started anew if there is one.
+    # longer to start than to do what it is asked. Each question is one line of
+    # JSON, and so is each answer, which is only given once the work is done and
+    # repeats the +number+ of the question. An answer that says +more+ means
+    # that it waits for the next question; any other is its last. Then it is
+    # started anew if there is another question.
     class LastingProgram < SystemProgram
       def initialize(*command)
         super
+        @number = 0
         @streams = []
         @helpers = []
       end
 
-      # Only while there is a question it has not answered. Whatever kept us
-      # from hearing the answer, it was stopped, as with any SystemProgram.
+      # Only while there is a question it has not answered and no other to
+      # come. Whatever kept us from hearing the answer, it was stopped, as with
+      # any SystemProgram.
       def at_work?
         @asked && !@ended
       end
@@ -25,23 +28,27 @@ module FileOrganizer
         !@asked && !look_whether_it_ended
       end
 
-      # Returns the answer as a Hash.
+      # Takes the question as a Hash, and returns the answer as one.
       def ask(question, timeout: TIMEOUT_SECONDS)
         answer = nil
+        line = JSON.generate(question.merge("number" => @number += 1))
         Thread.handle_interrupt(Object => :never) do
-          waits = waiting?
+          ready = waiting?
           @asked = true
-          start_anew unless waits
-          answer = Thread.handle_interrupt(Object => :immediate) { parse(text(exchange(question, timeout))) }
-          @asked = answer.nil?
+          start_anew unless ready
+          answer = Thread.handle_interrupt(Object => :immediate) { parse(text(exchange(line, timeout))) }
+          more = answer&.delete("more")
+          number = answer&.delete("number")
+          answer = nil if more && number != @number # it is about another question
+          @asked = !(answer && more)
         ensure
-          close unless answer&.delete("more")
+          close if @asked
         end
         answer || raise(Failed, no_answer(@complaint))
       end
 
       # Ends it, which it does by itself once there are no more questions —
-      # unless it is still at work. Then it is not to go on.
+      # unless it may still be at work. Then it is not to go on.
       def close
         unless @asked
           @streams.first&.close
@@ -61,10 +68,10 @@ module FileOrganizer
       end
 
       # Returns what it wrote, which is nothing if it ended instead.
-      def exchange(question, timeout)
+      def exchange(line, timeout)
         input, output, = @streams
         answer = helper do
-          hand_over(input, question)
+          hand_over(input, line)
           output.gets
         end
         @helpers << answer
@@ -73,8 +80,8 @@ module FileOrganizer
         @helpers.delete(answer).value.to_s
       end
 
-      def hand_over(input, question)
-        input.write("#{question.b}\n")
+      def hand_over(input, line)
+        input.write("#{line.b}\n")
       rescue Errno::EPIPE, Errno::EINVAL # it ended without reading: its answer says why
         nil
       end

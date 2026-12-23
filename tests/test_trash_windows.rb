@@ -20,7 +20,7 @@ class TestTrashWindows < Minitest::Test
   # Stays at work without end if it is +stuck+.
   Program = Struct.new(:windows, :stuck, :closed) do
     def ask(question)
-      windows.call(JSON.parse(question))
+      windows.call(question)
     end
 
     def at_work?
@@ -216,7 +216,7 @@ class TestTrashWindows < Minitest::Test
         file = JSON.parse(line)["path"].tr(92.chr, "/")
         sleep 0.4 if file.end_with?("notes.txt")
         File.unlink(file)
-        puts JSON.generate(deleted: true, more: true)
+        puts JSON.generate(deleted: true, number: JSON.parse(line)["number"], more: true)
         $stdout.flush
       end
     RUBY
@@ -241,6 +241,32 @@ class TestTrashWindows < Minitest::Test
 
       assert_untouched
     end
+  end
+
+  # Or else the second name would be dropped while Windows is still at work.
+  def test_an_answer_about_another_file_does_not_cost_this_one
+    code = <<~RUBY
+      $stdout.sync = true
+      $stdin.each_line do |line|
+        file, number = JSON.parse(line).values_at("path", "number")
+        file = file.tr(92.chr, "/")
+        answer = JSON.generate(message: "in use", number: number, more: true)
+        puts answer
+        next puts(answer) if file.end_with?("first.txt")
+        sleep 0.5
+        File.unlink(file)
+      end
+    RUBY
+    write("first.txt")
+    asking(-> { FileOrganizer::Trash::LastingProgram.new(RbConfig.ruby, "-rjson", "-e", code) }) do
+      assert_raises(Failed) { ask_windows(path("first.txt")) }
+      sleep 0.2
+      assert_raises(Failed) { ask_windows(@file) }
+    end
+    sleep 0.7
+    File.unlink(path("first.txt"))
+
+    assert_untouched
   end
 
   # Whatever it is doing at that moment, apart from waiting for Windows, it

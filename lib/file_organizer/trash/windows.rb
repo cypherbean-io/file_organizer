@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "json"
 require "securerandom"
 
 module FileOrganizer
@@ -71,7 +70,7 @@ module FileOrganizer
       end
 
       def recycle(program, path, kept)
-        answer = program.ask(JSON.generate("path" => path.tr("/", "\\"), "mustFit" => !kept))
+        answer = program.ask({ "path" => path.tr("/", "\\"), "mustFit" => !kept })
         return answer["location"].tr("\\", "/") if answer["location"]
         raise Unavailable, answer["unavailable"] if answer["unavailable"]
         raise Unavailable, "it is too big for the Recycle Bin" if answer["deleted"] && kept

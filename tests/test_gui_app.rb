@@ -1701,9 +1701,17 @@ class TestGuiAppDuplicates < Minitest::Test
 
     two_copies
     other = session.find(id("b.txt"))
-    session.instance_variable_get(:@leaving).then do |leaving|
-      assert_equal "alone", while_they_are_compared { leaving[other.path] += 1 }
+    left = Queue.new
+    leaving = nil
+    leaves = lambda do |_|
+      started = Queue.new
+      leaving = Thread.new { session.taking_away(other) { started.push(1) && left.pop } }
+      started.pop
     end
+    assert_equal "alone", while_they_are_compared(&leaves)
+  ensure
+    left&.push(1)
+    leaving&.join
   end
 
   def test_a_comparison_ends_when_the_program_stops
@@ -1729,6 +1737,29 @@ class TestGuiAppDuplicates < Minitest::Test
     end
 
     assert_equal "ok", move_leaving([id("b.txt")])["status"]
+  end
+
+  # A folder can be reached by several paths, through a link for example.
+  def test_a_copy_that_is_leaving_does_not_stay_under_another_path_either
+    two_copies
+    other = mkdir("elsewhere")
+    File.symlink(@dir, File.join(other, "link"))
+    session.taking_away(session.find(id("b.txt"))) do
+      session.change_directory(File.join(other, "link"))
+      check("a.txt", "b.txt")
+
+      assert_equal "alone", move_leaving([id("b.txt")])["status"]
+    end
+  end
+
+  # As the one that a file has while Windows moves it to the Recycle Bin.
+  def test_a_second_name_of_a_file_that_is_leaving_does_not_stay_either
+    two_copies
+    File.link(path("b.txt"), path("b.keep"))
+    check("a.txt", "b.txt", "b.keep")
+    session.taking_away(session.find(id("b.txt"))) do
+      assert_equal "alone", move_leaving([id("b.keep")])["status"]
+    end
   end
 
   # As from two tabs. Both may be refused, but never may both be moved.

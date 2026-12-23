@@ -153,6 +153,30 @@ class TestRecycleBinLimits < Minitest::Test
     said
   end
 
+  # Windows makes room in a full Recycle Bin by deleting what has been there
+  # longest, which could be the first of the very files that go there now.
+  def test_files_that_only_fit_one_by_one_do_not_push_each_other_out
+    with_disk("ntfs") do
+      content = "\0" * (2 << 20)
+      with_bin("MaxCapacity", 5, disk: "V:") do
+        files = Array.new(4) { |i| "V:/photos/#{i}.bin" }
+        files.each { |file| File.binwrite(file, content) }
+        places = files.map do |file|
+          Trash.put(file)
+        rescue Trash::Unavailable => e
+          puts "    #{name}: #{e.message}"
+          file
+        end
+        sleep 3
+
+        puts "    #{name}: #{places.map { |place| [place, File.exist?(place)] }.inspect}"
+        assert_equal [content] * 4, places.map { |place| File.binread(place) if File.exist?(place) }
+        assert_equal files.last(2), places.last(2)
+        refute_includes files, places.first
+      end
+    end
+  end
+
   # As on a computer whose administrator allows PowerShell only the harmless.
   def test_a_computer_that_restricts_powershell
     restricted = "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'; #{Trash::Windows::LOADER}"
