@@ -246,7 +246,7 @@ class TestRecycleBinLimits < Minitest::Test
 
   # Runs +program+ in a process of its own that is unaware of sizes.
   def unaware(program)
-    IO.popen([RbConfig.ruby, "-e", "#{UNAWARE}\nThread.abort_on_exception = true\n#{program}"], err: File::NULL, &:read)
+    IO.popen([RbConfig.ruby, "-e", "#{UNAWARE}\n#{program}"], err: File::NULL, &:read)
   end
 
   def big_files
@@ -259,7 +259,7 @@ class TestRecycleBinLimits < Minitest::Test
       said = unaware("puts FileOrganizer::Operations.trash(#{file.dump}).message")
       puts "    #{name}: #{said}"
 
-      assert_includes said, "too big for the Recycle Bin"
+      assert_includes said, "would have deleted it"
       assert_equal [file], big_files
     end
   end
@@ -269,7 +269,7 @@ class TestRecycleBinLimits < Minitest::Test
   def test_quitting_at_any_moment_never_loses_the_file
     with_a_file_windows_deletes do |file|
       [0.1, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 1.5].each do |wait|
-        assert_survives(file, "after #{wait} s") do
+        assert_survives(file, wait) do
           unaware("Thread.new { FileOrganizer::Trash.put(#{file.dump}) rescue nil }; sleep #{wait}")
         end
       end
@@ -282,9 +282,9 @@ class TestRecycleBinLimits < Minitest::Test
       [0.0, 0.01, 0.02, 0.03, 0.05, 0.1, 0.4].each do |wait|
         File.write("V:/photos/first.txt", "first\n")
         before = powershells
-        assert_survives(file, "after #{wait} s") do
+        assert_survives(file, wait) do
           unaware("first = Queue.new; " \
-                  "Thread.new { FileOrganizer::Trash.put('V:/photos/first.txt'); first << 1; " \
+                  "Thread.new { FileOrganizer::Trash.put('V:/photos/first.txt') rescue exit!; first << 1; " \
                   "FileOrganizer::Trash.put(#{file.dump}) rescue nil }; first.pop; sleep #{wait}")
         end
         assert_equal before, powershells, "none stays behind"
@@ -292,9 +292,11 @@ class TestRecycleBinLimits < Minitest::Test
     end
   end
 
-  def assert_survives(file, label)
+  def assert_survives(file, wait)
+    label = "after #{wait} s"
     File.binwrite(file, "\0" * (3 << 20))
     took = seconds { yield }
+    assert_operator took, :>=, wait, "it was not quit when it should have been"
     sleep 1
     puts "    #{name}: #{label}: #{big_files.inspect}, #{took.round(1)} s in all"
     refute_empty big_files, label

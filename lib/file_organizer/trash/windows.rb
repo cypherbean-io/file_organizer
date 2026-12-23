@@ -76,7 +76,7 @@ module FileOrganizer
         answer = program.ask(question) if answer["outdated"]
         return answer["location"].tr("\\", "/") if answer["location"]
         raise Unavailable, answer["unavailable"] if answer["unavailable"]
-        raise Unavailable, "it is too big for the Recycle Bin" if answer["deleted"] && kept
+        raise Unavailable, "Windows would have deleted it for good" if answer["deleted"] && kept
         raise Failed, "Windows deleted it for good" if answer["deleted"]
 
         raise Failed, answer["message"] || "Windows gave no reason"

@@ -243,19 +243,22 @@ created/modified/accessed times, hidden/executable/symlink status.
   path so that nothing else of that name is run. The file's path is handed
   over on standard input, as data; the command is always the same.
 - **Windows is not trusted to recycle** — it deletes a file for good, without a
-  word, when the Recycle Bin cannot take it. It is made to say beforehand
-  whether the file would be recycled, and stopped if not. Since it gets that
-  wrong for files that are too big, the file also has a second name in its
-  folder (`.file_organizer-….keep`, a hard link) until it has been seen in the
-  Recycle Bin; if Windows deleted it, it gets its old name back. The second
-  name is only touched once PowerShell has reported to be done with the file.
-  That holds when the program is stopped in the middle, too: PowerShell is
-  stopped first, and unless it is certain to have ended the second name stays.
-  Starting PowerShell takes far longer than moving a file, so it then waits for
-  more files. It is ended after half a minute without any, and when the program
-  ends. On disks that know no second names, such as exFAT ones, a file only
-  goes if it is sure to fit, and each one gets a PowerShell of its own: one
-  that has been running for a while goes by the settings from before.
+  word, when the Recycle Bin cannot take it, and deletes the oldest ones in there
+  when it is full. So the program looks beforehand how much the Recycle Bin of
+  the disk holds and is allowed to: a file only goes if there is room for it
+  without that. (An administrator can set this elsewhere, and then it is not
+  known.) Windows is made to say, too, whether the file would be recycled, and
+  stopped if not. And since it says so of files that it then deletes, the file
+  has a second name in its folder (`.file_organizer-….keep`, a hard link) until
+  it has been seen in the Recycle Bin; if Windows deleted it, it gets its old
+  name back. The second name is only touched once PowerShell has reported to be
+  done with this very file. That holds when the program is stopped in the
+  middle, too: PowerShell is stopped first, and unless it is certain to have
+  ended the second name stays. On disks that know no second names, such as exFAT
+  ones, a file only goes if it is known to fit. Starting PowerShell takes far
+  longer than moving a file, so it then waits for more files. It is ended after
+  half a minute without any, when the settings of the Recycle Bin change, and
+  when the program ends.
 - **No file is mistaken for its neighbour** — Windows drops a dot or a space at
   the end of a name, so that whatever is asked for a file called `notes.txt.`
   would happen to `notes.txt`. Such a file is not listed there, and it is not

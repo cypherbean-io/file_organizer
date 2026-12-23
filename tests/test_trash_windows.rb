@@ -72,7 +72,8 @@ class TestTrashWindows < Minitest::Test
       { "deleted" => true }
     end
 
-    assert_raises(Unavailable) { put(deletes) }
+    error = assert_raises(Unavailable) { put(deletes) }
+    assert_includes error.message, "would have deleted it"
     assert_untouched
   end
 

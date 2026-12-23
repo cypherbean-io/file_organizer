@@ -377,9 +377,9 @@ Good to know:
 - If the folder already has a file of the same name, yours is **skipped**,
   not replaced. Files that were skipped or failed are listed at the end and
   stay selected. To replace one, clear the selection and move it on its own.
-- Files that have **no Trash**, for example on a USB stick, stay where they are
-  and are listed at the end. Several files are never deleted for good together;
-  you can do that one file at a time.
+- Files that the **Trash can't take**, for example on a USB stick or because the
+  Recycle Bin is full, stay where they are and are listed at the end. Several
+  files are never deleted for good together; you can do that one file at a time.
 - **Stop** (or `Esc`) ends it after the current file. Files that were already
   moved stay moved.
 - Open, Rename, Checksum and Delete permanently work on one file at a time, so
@@ -487,9 +487,12 @@ Other protections, always on:
   them out again there until it is emptied. On a Mac, "Put Back" may be missing
   for them; drag the file out of the Trash instead.
 - **Where there is no Trash, nothing is deleted.** Most network folders and some
-  USB sticks have none, and Windows has a limit on how big a file can be. The
+  USB sticks have none, and on Windows the Recycle Bin only holds so much. The
   file then stays where it is, and you're told why. You can still delete it for
   good by typing `yes`.
+- **A full Recycle Bin keeps what's in it** (Windows). Windows itself would
+  delete the oldest files in it to make room for new ones. The app doesn't let it
+  come to that.
 - **Only "Delete permanently" can't be undone.**
 - **No silent overwrites.** A rename never replaces another file; if the new
   name is taken, the rename is refused. Copying or moving onto an existing
@@ -603,6 +606,7 @@ ruby bin/file_organizer --read-only --gui /some/shared/folder
 | "Could not open the file (no system opener available)" | On Linux, install `xdg-utils`. Or use View (`v`) for text files, or the browser interface's preview. |
 | "Move failed: … copied to …, but the original could not be removed" | You moved the file to another disk, but it can't be deleted from its old folder, or the other disk reported a problem. Your original is still there; check the copy before deleting it yourself. |
 | "… cannot go to the Trash: …" | There is no Trash for that file; the message says why. The file is still in its place. Move it to another disk, or type `yes` to delete it for good. |
+| "… cannot go to the Recycle Bin: it is full, …" or "… too big …" | Empty the Recycle Bin, or right-click it on the desktop, choose **Properties**, and give it more room. Then try again. |
 | "Could not move … to the Recycle Bin: another program is using it" | Close the program that has the file open and try again. |
 | A file called `.file_organizer-….keep` turned up (Windows) | The program was interrupted while moving a file to the Recycle Bin. It is that file, kept safe. If the file isn't in its folder or in the Recycle Bin, rename this one back; otherwise you can delete it. |
 | A file is missing from the list (Windows) | If its name ends with a dot or a space, Windows can't tell it from a file without one, so the app leaves it alone. Rename it with the program that made it, for example in WSL. |

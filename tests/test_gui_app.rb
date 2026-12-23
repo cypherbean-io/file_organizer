@@ -1490,6 +1490,8 @@ class TestGuiAppDuplicates < Minitest::Test
     write("b.txt", "same\n")
     check("a.txt", "b.txt")
     File.binwrite(path("b.txt"), "else\n")
+    # The clock of Windows is too coarse to tell this from the writing before.
+    File.utime(Time.now, Time.now + 1, path("b.txt"))
     result = duplicates
 
     assert_empty result["groups"]
