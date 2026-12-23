@@ -18,7 +18,7 @@ class TestTrashWindows < Minitest::Test
   end
 
   # Stays at work without end if it is +stuck+.
-  Program = Struct.new(:windows, :stuck, :closed) do
+  Program = Struct.new(:windows, :stuck) do
     def ask(question)
       windows.call(question)
     end
@@ -28,11 +28,7 @@ class TestTrashWindows < Minitest::Test
     end
 
     def waiting?
-      !stuck && !closed
-    end
-
-    def close
-      self.closed = true
+      false
     end
   end
 
@@ -137,18 +133,26 @@ class TestTrashWindows < Minitest::Test
     assert_equal false, asked["mustFit"]
   end
 
-  # A running one still goes by the settings of the Recycle Bin from when it
-  # was started. The second name makes up for that.
-  def test_without_a_second_name_a_new_powershell_is_asked_each_time
-    made = []
-    program = -> { Program.new(->(_) { { "unavailable" => "switched off" } }).tap { |one| made << one } }
-    asking(program) do
-      2.times { assert_raises(Unavailable) { ask_windows(@file) } }
-      assert_equal 1, made.size
-      File.stub(:link, ->(*) { raise Errno::EINVAL }) { 2.times { assert_raises(Unavailable) { ask_windows(@file) } } }
+  # It goes by the settings of the Recycle Bin from when it was started, and
+  # ends if they have changed since.
+  def test_a_powershell_that_is_outdated_is_followed_by_a_new_one
+    asked = []
+    changed = lambda do |question|
+      asked << question
+      asked.size == 1 ? { "outdated" => true } : recycled
     end
 
-    assert_equal [nil, true, true], made.map(&:closed)
+    assert_equal "keep me\n", File.read(put(changed))
+    assert_equal 2, asked.size
+    assert_equal(*asked)
+  end
+
+  # How much is in the Recycle Bin already is for Windows to say.
+  def test_windows_is_told_how_big_the_file_is
+    asked = nil
+    put(->(question) { (asked = question) && recycled })
+
+    assert_equal 8, asked["size"]
   end
 
   # What Ruby does on Windows, where the protection belongs to the file and

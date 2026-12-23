@@ -30,16 +30,14 @@ module FileOrganizer
 
       module_function
 
-      # Once it runs, PowerShell goes by the settings of the Recycle Bin as
-      # they were. Where the second name does not make up for that, it has to be
-      # a new one.
       def put(path)
         path = File.expand_path(path)
-        mode = File.lstat(path).mode
+        stat = File.lstat(path)
+        mode = stat.mode
         spare = File.join(File.dirname(path), ".file_organizer-#{SecureRandom.hex(8)}.keep")
         kept = give_second_name(path, spare)
-        POWERSHELL.lend(anew: !kept) do |program|
-          location = recycle(program, path, kept)
+        POWERSHELL.lend do |program|
+          location = recycle(program, path, kept, stat.size)
           return location unless kept
           raise Failed, "it is not where Windows says" unless same_file?(location, spare)
 
@@ -69,8 +67,13 @@ module FileOrganizer
         false
       end
 
-      def recycle(program, path, kept)
-        answer = program.ask({ "path" => path.tr("/", "\\"), "mustFit" => !kept })
+      # The shell goes by the settings of the Recycle Bin from when PowerShell
+      # was started. Once they have changed, that does nothing any more but say
+      # that it is outdated, and end.
+      def recycle(program, path, kept, size)
+        question = { "path" => path.tr("/", "\\"), "size" => size, "mustFit" => !kept }
+        answer = program.ask(question)
+        answer = program.ask(question) if answer["outdated"]
         return answer["location"].tr("\\", "/") if answer["location"]
         raise Unavailable, answer["unavailable"] if answer["unavailable"]
         raise Unavailable, "it is too big for the Recycle Bin" if answer["deleted"] && kept

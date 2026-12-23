@@ -1,13 +1,14 @@
 # Moves files to the Recycle Bin. Reads one line of JSON for each from standard
-# input, { number, path, mustFit }, and answers with another, until there are no
-# more. Loaded by windows.rb.
+# input, { number, path, size, mustFit }, and answers with another, until there
+# are no more. Loaded by windows.rb.
 #
 # Windows deletes a file for good when it cannot recycle it, and says nothing.
 # So the shell is made to report the file before it acts (PreDeleteItem). It says
 # then whether the file is going to the Recycle Bin, and is stopped if not.
 #
-# It does not say so if the file is merely too big. With mustFit, for want of
-# another safeguard, it only goes ahead if the file is known to fit.
+# It does not say so if the file is merely too big, or if there is no room for it
+# any more; then it deletes others that have been there for longer. With mustFit,
+# for want of another safeguard, a file only goes if it is known to fit.
 #
 # All of this has to happen in this very process, not in another one started from
 # here, and be over before it answers: then the file's second name is dropped.
@@ -165,14 +166,31 @@ namespace FileOrganizer
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern bool GetVolumeNameForVolumeMountPointW(string root, StringBuilder name, int length);
 
-        // The {...} under which the Recycle Bin of the disk has its settings.
-        public static string Volume(string path)
+        public static string Root(string path)
         {
             var root = new StringBuilder(1024);
+            return GetVolumePathNameW(path, root, root.Capacity) ? root.ToString() : null;
+        }
+
+        // The {...} under which the Recycle Bin of the disk has its settings.
+        public static string Volume(string root)
+        {
             var name = new StringBuilder(64);
-            if (!GetVolumePathNameW(path, root, root.Capacity)) return null;
-            if (!GetVolumeNameForVolumeMountPointW(root.ToString(), name, name.Capacity)) return null;
+            if (!GetVolumeNameForVolumeMountPointW(root, name, name.Capacity)) return null;
             return Regex.Match(name.ToString(), @"\{[^}]+\}").Value;
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        static extern int SHQueryRecycleBinW(string root, [In, Out] byte[] info);
+
+        // How many bytes are in the Recycle Bin of the disk, or -1 if Windows does not say.
+        public static long Holds(string root)
+        {
+            // SHQUERYRBINFO: its own size, the bytes and the items, without a gap only on 32 bits
+            var size = IntPtr.Size == 8 ? 24 : 20;
+            var info = new byte[size];
+            BitConverter.GetBytes(size).CopyTo(info, 0);
+            return SHQueryRecycleBinW(root, info) < 0 ? -1 : BitConverter.ToInt64(info, size - 16);
         }
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
@@ -204,32 +222,43 @@ namespace FileOrganizer
 }
 '@
 
-# Whether the file is sure to fit, by the size set for the Recycle Bin of its
+$settings = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume'
+
+# All that is set for the Recycle Bins of the disks, to see whether it changes.
+function Settings {
+    $volumes = Get-ItemProperty "$settings\*" -ErrorAction SilentlyContinue
+    return ($volumes | ForEach-Object { "$($_.PSChildName) $($_.MaxCapacity) $($_.NukeOnDelete)" }) -join ' '
+}
+
+# Why the file does not fit, if so, by the size set for the Recycle Bin of its
 # disk (in MB). A size laid down by an administrator is somewhere else.
-function Fits($path) {
+function Obstacle($question) {
+    $unknown = if ($question.mustFit) { 'it may be too big for the Recycle Bin, and Windows would then delete it' }
     foreach ($hive in 'HKCU:', 'HKLM:') {
         $policy = "$hive\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer"
-        if ((Get-ItemProperty $policy -ErrorAction SilentlyContinue).RecycleBinSize -ne $null) { return $false }
+        if ((Get-ItemProperty $policy -ErrorAction SilentlyContinue).RecycleBinSize -ne $null) { return $unknown }
     }
-    $volume = [FileOrganizer.RecycleBin]::Volume($path)
-    if (-not $volume) { return $false }
-    $settings = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\$volume"
-    $limit = (Get-ItemProperty $settings -ErrorAction SilentlyContinue).MaxCapacity
-    if (-not $limit) { return $false }
-    return (Get-Item -LiteralPath $path -Force).Length -lt ([long]$limit * 1MB)
+    $root = [FileOrganizer.RecycleBin]::Root($question.path)
+    $volume = if ($root) { [FileOrganizer.RecycleBin]::Volume($root) }
+    if (-not $volume) { return $unknown }
+    $limit = (Get-ItemProperty "$settings\$volume" -ErrorAction SilentlyContinue).MaxCapacity
+    if (-not $limit) { return $unknown }
+
+    $room = [long]$limit * 1MB
+    if ($question.size -ge $room) { return 'it is too big for the Recycle Bin' }
+    $holds = [FileOrganizer.RecycleBin]::Holds($root)
+    if ($holds + $question.size -ge $room) { return 'it is full, and Windows would delete older files in it to make room' }
 }
 
 $InUse = 0x80270027 # COPYENGINE_E_SHARING_VIOLATION_SRC
 
 function Recycle($question) {
-    $path = $question.path
-    if ($question.mustFit -and -not (Fits $path)) {
-        return @{ unavailable = 'it may be too big for the Recycle Bin, and Windows would then delete it' }
-    }
+    $obstacle = Obstacle $question
+    if ($obstacle) { return @{ unavailable = $obstacle } }
 
     $result = 0
     $aborted = $false
-    $sink = [FileOrganizer.RecycleBin]::Put($path, [ref]$result, [ref]$aborted)
+    $sink = [FileOrganizer.RecycleBin]::Put($question.path, [ref]$result, [ref]$aborted)
 
     if ($sink.Refused) { return @{ unavailable = 'Windows would delete it for good instead' } }
     if ($sink.Location) { return @{ location = $sink.Location } }
@@ -243,7 +272,11 @@ try { Add-Type -TypeDefinition $source }
 catch { Answer @{ unavailable = 'this computer does not let PowerShell reach it' }; return }
 
 $reader = New-Object IO.StreamReader([Console]::OpenStandardInput(), (New-Object Text.UTF8Encoding($false)))
+$known = Settings
 while ([FileOrganizer.Input]::Arrives()) {
+    # The shell read them once and would go on by those.
+    if ((Settings) -ne $known) { Answer @{ outdated = $true }; return }
+
     $question = $null
     try {
         $question = $reader.ReadLine() | ConvertFrom-Json

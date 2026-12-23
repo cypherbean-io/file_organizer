@@ -16,16 +16,11 @@ module FileOrganizer
         @lock = Mutex.new
       end
 
-      # With +anew+ it is one that nobody has asked before or will ask later.
-      def lend(anew: false)
-        program = (take unless anew) || @make.call
+      def lend
+        program = take || @make.call
         yield program
       ensure
-        if anew
-          program&.close
-        elsif program&.waiting?
-          keep(program)
-        end
+        keep(program) if program&.waiting?
       end
 
       private

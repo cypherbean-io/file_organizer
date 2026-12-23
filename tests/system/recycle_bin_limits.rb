@@ -128,9 +128,8 @@ class TestRecycleBinLimits < Minitest::Test
     end
   end
 
-  # It goes by those from before, in part or in full. Whatever comes of that,
-  # the file has to be somewhere.
-  def test_settings_that_change_while_powershell_is_waiting_never_lose_a_file
+  # It would go by those from before, in part or in full.
+  def test_settings_that_change_while_powershell_is_waiting_count_at_once
     changes = [["NukeOnDelete", 1], ["MaxCapacity", 1], ["NukeOnDelete", 0]]
     changes.permutation(2).each do |before, after|
       end_powershell
@@ -138,6 +137,7 @@ class TestRecycleBinLimits < Minitest::Test
       with_bin(*after, anew: false) do
         said = put_somewhere("big.bin", "\0" * (3 << 20))
         puts "    #{name}: from #{before.join(' ')} to #{after.join(' ')}: #{said}"
+        assert_equal after == ["NukeOnDelete", 0], !File.exist?(path("big.bin"))
       end
     end
   ensure
@@ -157,30 +157,72 @@ class TestRecycleBinLimits < Minitest::Test
   # longest, which could be the first of the very files that go there now.
   def test_files_that_only_fit_one_by_one_do_not_push_each_other_out
     with_disk("ntfs") do
-      content = "\0" * (2 << 20)
-      with_bin("MaxCapacity", 5, disk: "V:") do
-        files = Array.new(4) { |i| "V:/photos/#{i}.bin" }
-        files.each { |file| File.binwrite(file, content) }
-        places = files.map do |file|
-          Trash.put(file)
-        rescue Trash::Unavailable => e
-          puts "    #{name}: #{e.message}"
-          file
-        end
-        sleep 3
+      end_powershell
+      files = Array.new(4) { |i| "V:/photos/#{i}.bin" }
+      files.each { |file| File.binwrite(file, "\0" * (2 << 20)) }
+      places = with_bin("MaxCapacity", 5, disk: "V:", anew: false) { files.map { |file| try_to_put(file) } }
+      assert_all_there(places)
+      assert_equal files.last(2), places.last(2)
+      refute_includes files, places.first
+      refute_includes files, places[1]
 
-        puts "    #{name}: #{places.map { |place| [place, File.exist?(place)] }.inspect}"
-        assert_equal [content] * 4, places.map { |place| File.binread(place) if File.exist?(place) }
-        assert_equal files.last(2), places.last(2)
-        refute_includes files, places.first
-      end
+      # Having been told so, somebody raises the limit.
+      places = with_bin("MaxCapacity", 50, disk: "V:", anew: false) { places.map { |place| files.include?(place) ? try_to_put(place) : place } }
+      assert_all_there(places)
+      assert_empty files & places
     end
+  ensure
+    end_powershell
+  end
+
+  # Returns where the file is afterwards.
+  def try_to_put(file)
+    Trash.put(file)
+  rescue Trash::Unavailable => e
+    puts "    #{name}: #{e.message}"
+    file
+  end
+
+  def assert_all_there(places)
+    sleep 2
+    puts "    #{name}: #{places.map { |place| [place, File.exist?(place)] }.inspect}"
+    assert_equal [2 << 20] * places.size, places.map { |place| File.size?(place) }
+  end
+
+  # Temporary: what Windows says about a Recycle Bin.
+  def test_what_windows_says
+    ask = lambda do |label|
+      script = <<~'POWERSHELL'
+        Add-Type -Namespace T -Name Q -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SHQueryRecycleBinW(string root, [In, Out] byte[] info);'
+        $info = New-Object byte[] 24; $info[0] = 24
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $result = [T.Q]::SHQueryRecycleBinW('V:\', $info)
+        "result $result, bytes $([BitConverter]::ToInt64($info, 8)), items $([BitConverter]::ToInt64($info, 16)), $($clock.ElapsedMilliseconds) ms"
+      POWERSHELL
+      said = IO.popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], err: %i[child out], &:read)
+      volume = `mountvol V: /L`[/\{[^}]+\}/]
+      puts "    #{name}: #{label}: #{said.strip} | #{`reg query "#{BINS}\\#{volume}" 2>&1`.split.join(' ')}"
+    end
+    with_disk("ntfs") do |file|
+      end_powershell
+      ask.call("untouched")
+      File.write(file, "x" * 1000)
+      puts "    #{name}: #{Trash.put(file)}"
+      ask.call("after one file of 1000 bytes")
+      File.symlink(@dir, "V:/link") rescue puts("no link")
+      took = seconds { 800.times { |i| File.write("V:/photos/#{i}.txt", "x" * 100); Trash.put("V:/photos/#{i}.txt") } }
+      ask.call("after 800 more in #{took.round(1)} s")
+    end
+  ensure
+    end_powershell
   end
 
   # As on a computer whose administrator allows PowerShell only the harmless.
   def test_a_computer_that_restricts_powershell
+    end_powershell
     restricted = "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'; #{Trash::Windows::LOADER}"
     with_constant(Trash::Windows, :LOADER, restricted) { assert_kept(write("notes.txt")) }
+    assert_path_exists Trash.put(write("notes.txt"))
   end
 
   def test_a_protected_file_that_cannot_go_is_still_protected
