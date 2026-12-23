@@ -27,8 +27,13 @@ module OrganizerTest
 
   attr_reader :output
 
+  # macOS keeps its temporary folders below /private/var, which the program
+  # rightly takes for a system folder and asks about.
+  SCRATCH = RbConfig::CONFIG["host_os"].match?(/darwin/i) ? "/private/tmp" : Dir.tmpdir
+
+  # Resolved, because Windows hands out the short form (RUNNER~1) of a path.
   def setup
-    @dir = Dir.mktmpdir("file_organizer_test")
+    @dir = File.realpath(Dir.mktmpdir("file_organizer_test", SCRATCH))
   end
 
   def teardown

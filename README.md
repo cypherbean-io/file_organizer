@@ -248,7 +248,9 @@ created/modified/accessed times, hidden/executable/symlink status.
   to go. Every read is made with
   `O_NOFOLLOW`, and every write is either an `O_NOFOLLOW` open or a
   `rename(2)` — so a link cannot redirect a read or a write to a file
-  outside the directory in play.
+  outside the directory in play. Windows has no `O_NOFOLLOW`: there, a file
+  that was opened for reading is compared with the entry at its path, and
+  refused before anything is read if that entry is a link or another file.
 - **Bounded, defensive parsing** — the metadata parsers read only capped
   header/metadata segments (never whole files), bounds-check every offset,
   and treat corrupt data as "no metadata" rather than crashing. The work is
