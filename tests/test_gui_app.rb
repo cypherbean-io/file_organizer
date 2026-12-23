@@ -1754,6 +1754,18 @@ class TestGuiAppDuplicates < Minitest::Test
     end
   end
 
+  # Another program can save it anew in the meantime.
+  def test_a_copy_that_is_leaving_does_not_stay_once_it_is_replaced_either
+    two_copies
+    session.taking_away(session.find(id("b.txt"))) do
+      File.rename(write("new.txt", File.read(path("b.txt"))), path("b.txt"))
+      check("a.txt", "b.txt")
+
+      assert_equal "alone", move_leaving([id("b.txt")])["status"]
+    end
+    assert_equal "ok", move_leaving([id("b.txt")])["status"]
+  end
+
   # As the one that a file has while Windows moves it to the Recycle Bin.
   def test_a_second_name_of_a_file_that_is_leaving_does_not_stay_either
     two_copies

@@ -2,10 +2,10 @@
 
 module FileOrganizer
   module Trash
-    # Lends out a LastingProgram and keeps it afterwards for whoever comes
-    # next, so that of several files only the first has to wait for it to
-    # start. Nobody waits for anybody: whoever comes while it is lent out gets
-    # one of their own.
+    # Lends a LastingProgram to one after the other and keeps it in between, so
+    # that of several files only the first has to wait for it to start. Whoever
+    # comes while it is lent out waits for their turn: what it finds out about
+    # the Trash for one file has to hold until that file is there.
     class Standby
       # So long it is kept without being needed.
       REST_SECONDS = 30
@@ -13,36 +13,32 @@ module FileOrganizer
       # The block makes a new program, not yet started.
       def initialize(&make)
         @make = make
-        @lock = Mutex.new
+        @turn = Mutex.new
       end
 
       def lend
-        program = take || @make.call
-        yield program
-      ensure
-        keep(program) if program&.waiting?
+        # Nobody has to wait who is to stop.
+        Thread.handle_interrupt(Object => :on_blocking) { @turn.lock }
+        begin
+          program = take || @make.call
+          yield program
+        ensure
+          keep(program) if program&.waiting?
+          @turn.unlock
+        end
       end
 
       private
 
-      # Whoever takes it from +@resting+, with the lock held, is the only one
-      # to have it.
+      # This, +keep+ and +take_resting+ are only for whoever has the turn.
       def take
-        @lock.synchronize do
-          @alarm&.kill
-          take_resting
-        end
+        @alarm&.kill
+        take_resting
       end
 
       def keep(program)
-        surplus = @lock.synchronize do
-          alarm = Thread.new { end_later(program) }
-          @alarm&.kill
-          @alarm = alarm
-          former, @resting = @resting, program
-          former
-        end
-        surplus&.close
+        @alarm = Thread.new { end_later(program) }
+        @resting = program
       rescue ThreadError # nothing would end it later
         program.close
       end
@@ -52,7 +48,7 @@ module FileOrganizer
       def end_later(program)
         Thread.handle_interrupt(Object => :never) do
           Thread.handle_interrupt(Object => :immediate) { sleep REST_SECONDS }
-          program = @lock.synchronize { @resting.equal?(program) ? take_resting : nil }
+          program = @turn.synchronize { @resting.equal?(program) ? take_resting : nil }
           program&.close
         end
       end

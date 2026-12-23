@@ -1,14 +1,14 @@
 # Moves files to the Recycle Bin. Reads one line of JSON for each from standard
-# input, { number, path, size, mustFit }, and answers with another, until there
-# are no more. Loaded by windows.rb.
+# input, { number, path, size }, and answers with another, until there are no more.
+# Loaded by windows.rb.
 #
 # Windows deletes a file for good when it cannot recycle it, and says nothing.
 # So the shell is made to report the file before it acts (PreDeleteItem). It says
 # then whether the file is going to the Recycle Bin, and is stopped if not.
 #
 # It does not say so if the file is merely too big, or if there is no room for it
-# any more; then it deletes others that have been there for longer. With mustFit,
-# for want of another safeguard, a file only goes if it is known to fit.
+# any more; then it deletes others that have been there for longer. So a file only
+# goes if it is known to fit, and only one at a time: see standby.rb.
 #
 # All of this has to happen in this very process, not in another one started from
 # here, and be over before it answers: then the file's second name is dropped.
@@ -180,6 +180,16 @@ namespace FileOrganizer
             return Regex.Match(name.ToString(), @"\{[^}]+\}").Value;
         }
 
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool GetDiskFreeSpaceExW(string root, IntPtr free, out long total, IntPtr allFree);
+
+        // How many bytes the disk has for this user, or -1 if Windows does not say.
+        public static long Size(string root)
+        {
+            long total;
+            return GetDiskFreeSpaceExW(root, IntPtr.Zero, out total, IntPtr.Zero) ? total : -1;
+        }
+
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         static extern int SHQueryRecycleBinW(string root, [In, Out] byte[] info);
 
@@ -222,43 +232,56 @@ namespace FileOrganizer
 }
 '@
 
-$settings = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume'
+$windows = 'Software\Microsoft\Windows\CurrentVersion'
+$settings = "HKCU:\$windows\Explorer\BitBucket"
+$policies = "HKCU:\$windows\Policies\Explorer", "HKLM:\$windows\Policies\Explorer"
 
-# All that is set for the Recycle Bins of the disks, to see whether it changes.
+# All that is set for the Recycle Bins, to see whether it changes.
 function Settings {
-    $volumes = Get-ItemProperty "$settings\*" -ErrorAction SilentlyContinue
-    return ($volumes | ForEach-Object { "$($_.PSChildName) $($_.MaxCapacity) $($_.NukeOnDelete)" }) -join ' '
+    $keys = Get-ItemProperty (@("$settings\Volume\*", "$settings\KnownFolder\*") + $policies) -ErrorAction SilentlyContinue
+    return ($keys | ForEach-Object {
+        "$($_.PSPath) $($_.MaxCapacity) $($_.NukeOnDelete) $($_.RecycleBinSize) $($_.NoRecycleFiles)"
+    }) -join ' '
+}
+
+# How many bytes may be in the Recycle Bin of a disk. That is set in MB, or laid down
+# by an administrator as a share of the disk, in percent. As long as neither is, it is
+# the smallest share that Windows takes by itself.
+function Room($volume, $root) {
+    $set = (Get-ItemProperty "$settings\Volume\$volume" -ErrorAction SilentlyContinue).MaxCapacity
+    $shares = @($policies | ForEach-Object { (Get-ItemProperty $_ -ErrorAction SilentlyContinue).RecycleBinSize } |
+        Where-Object { $_ -ne $null })
+    if ($set -eq $null -and $shares.Count -eq 0) { $shares = @(5) }
+
+    $limits = @($shares | ForEach-Object { [FileOrganizer.RecycleBin]::Size($root) * $_ / 100 })
+    if ($set -ne $null) { $limits += [long]$set * 1MB }
+    return ($limits | Measure-Object -Minimum).Minimum
 }
 
 # What the Recycle Bins of the disks held when last asked, along with what has
 # gone there from here since. Asking takes longer the more there is.
 $bins = @{}
 
-function Look($root) {
-    $bins[$root] = @{ bytes = [FileOrganizer.RecycleBin]::Holds($root); since = [Diagnostics.Stopwatch]::StartNew() }
-    return $bins[$root]
+function Look($volume, $root) {
+    $bins[$volume] = @{ bytes = [FileOrganizer.RecycleBin]::Holds($root); since = [Diagnostics.Stopwatch]::StartNew() }
+    return $bins[$volume]
 }
 
-# Why the file does not fit, if so, by the size set for the Recycle Bin of its
-# disk (in MB). Asking what it holds has Windows set one, if there is none yet.
-# A size laid down by an administrator is somewhere else.
+# Why the file does not fit, if so.
 function Obstacle($question) {
-    $unknown = if ($question.mustFit) { 'it may be too big for the Recycle Bin, and Windows would then delete it' }
-    foreach ($hive in 'HKCU:', 'HKLM:') {
-        $policy = "$hive\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer"
-        if ((Get-ItemProperty $policy -ErrorAction SilentlyContinue).RecycleBinSize -ne $null) { return $unknown }
-    }
     $root = [FileOrganizer.RecycleBin]::Root($question.path)
     $volume = if ($root) { [FileOrganizer.RecycleBin]::Volume($root) }
+    $unknown = 'its folder has none, or Windows does not say how much fits into it'
     if (-not $volume) { return $unknown }
-    $bin = if ($bins[$root]) { $bins[$root] } else { Look $root }
-    $limit = (Get-ItemProperty "$settings\$volume" -ErrorAction SilentlyContinue).MaxCapacity
-    if (-not $limit) { return $unknown }
 
-    $room = [long]$limit * 1MB
+    # In this order: Windows sets a size when it is first asked, if there is none.
+    $bin = if ($bins[$volume]) { $bins[$volume] } else { Look $volume $root }
+    $room = Room $volume $root
+    if ($room -lt 0) { return $unknown }
     if ($question.size -ge $room) { return 'it is too big for the Recycle Bin' }
+
     $tight = 2 * ($bin.bytes + $question.size) -ge $room
-    if ($tight -or $bin.since.Elapsed.TotalSeconds -gt 5) { $bin = Look $root }
+    if ($tight -or $bin.since.Elapsed.TotalSeconds -gt 5) { $bin = Look $volume $root }
     if ($bin.bytes -lt 0) { return $unknown }
     if ($bin.bytes + $question.size -ge $room) { return 'it is full, and Windows would delete older files in it to make room' }
     $bin.bytes += $question.size

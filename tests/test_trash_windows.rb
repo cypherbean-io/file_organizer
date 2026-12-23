@@ -118,20 +118,9 @@ class TestTrashWindows < Minitest::Test
     assert_includes error.message, kept.first
   end
 
-  # Some disks do not know second names. Then Windows is only asked to go
-  # ahead if the file is sure to fit.
-  def test_without_a_second_name_the_file_has_to_be_known_to_fit
-    asked = nil
-    answers = lambda do |question|
-      asked = question
-      { "unavailable" => "it may be too big" }
-    end
-
-    File.stub(:link, ->(*) { raise Errno::EINVAL }) { assert_raises(Unavailable) { put(answers) } }
-    assert_equal true, asked["mustFit"]
-
-    assert_raises(Unavailable) { put(answers) }
-    assert_equal false, asked["mustFit"]
+  # Some disks do not know second names.
+  def test_a_file_without_a_second_name_can_go_too
+    File.stub(:link, ->(*) { raise Errno::EINVAL }) { assert_equal "keep me\n", File.read(put(->(_) { recycled })) }
   end
 
   # It goes by the settings of the Recycle Bin from when it was started, and
@@ -146,6 +135,34 @@ class TestTrashWindows < Minitest::Test
     assert_equal "keep me\n", File.read(put(changed))
     assert_equal 2, asked.size
     assert_equal(*asked)
+  end
+
+  # As when somebody keeps changing them.
+  def test_settings_that_change_again_and_again_are_not_waited_for
+    asked = 0
+    error = assert_raises(Failed) { put(->(_) { (asked += 1) && { "outdated" => true } }) }
+
+    assert_equal 2, asked
+    assert_includes error.message, "settings"
+    assert_untouched
+  end
+
+  # Two at once could both find room for their file where there is only room
+  # for one, and Windows would then delete older files.
+  def test_only_one_file_at_a_time_is_looked_at_and_moved
+    files = Array.new(6) { |i| write("tab#{i}.txt") }
+    at_once = most = 0
+    busy = lambda do |_|
+      most = [most, at_once += 1].max
+      sleep 0.02
+      at_once -= 1
+      { "unavailable" => "full" }
+    end
+    asking(-> { Program.new(busy) }) do
+      files.map { |file| Thread.new { assert_raises(Unavailable) { Windows.put(file) } } }.each(&:join)
+    end
+
+    assert_equal 1, most
   end
 
   # How much is in the Recycle Bin already is for Windows to say.

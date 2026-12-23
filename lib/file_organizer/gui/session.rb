@@ -248,14 +248,15 @@ module FileOrganizer
       end
 
       # Runs the block, which is about to move or delete +info+, and counts the
-      # file as leaving until that is done — the file itself, by whatever name
-      # and path it is asked for meanwhile.
+      # file as leaving until that is done: the file itself, by whatever name
+      # and path it is asked for meanwhile, and whatever is at its path, should
+      # another program save it anew.
       def taking_away(info)
-        file = info.inode || info.path
-        @lock.synchronize { @leaving[file] += 1 }
+        marks = marks_of(info)
+        @lock.synchronize { marks.each { |mark| @leaving[mark] += 1 } }
         yield
       ensure
-        @lock.synchronize { @leaving.delete(file) if (@leaving[file] -= 1).zero? }
+        @lock.synchronize { marks.each { |mark| @leaving.delete(mark) if (@leaving[mark] -= 1).zero? } }
       end
 
       # Tells long-running work (a checksum of a huge file) to give up: the
@@ -279,7 +280,12 @@ module FileOrganizer
 
       # In this order: see +copy_stays?+.
       def stays_as_it_is?(info)
-        !@lock.synchronize { @leaving.key?(info.inode || info.path) } && unchanged?(info)
+        @lock.synchronize { marks_of(info).none? { |mark| @leaving.key?(mark) } } && unchanged?(info)
+      end
+
+      # What a file is recognised by among those that are leaving.
+      def marks_of(info)
+        [info.path, info.inode].compact
       end
 
       def unchanged?(info)

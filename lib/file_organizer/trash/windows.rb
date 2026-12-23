@@ -10,7 +10,8 @@ module FileOrganizer
     # Windows deletes a file for good when it cannot recycle it, and says
     # nothing. Two things keep that from happening: windows.ps1 stops it
     # where it knows beforehand, and the file has a second name until it has
-    # been seen in the Recycle Bin.
+    # been seen in the Recycle Bin. Only the first protects the files that are
+    # in there already.
     module Windows
       SCRIPT = File.expand_path("windows.ps1", __dir__)
 
@@ -37,7 +38,7 @@ module FileOrganizer
         spare = File.join(File.dirname(path), ".file_organizer-#{SecureRandom.hex(8)}.keep")
         kept = give_second_name(path, spare)
         POWERSHELL.lend do |program|
-          location = recycle(program, path, kept, stat.size)
+          location = recycle(program, path, stat.size, kept)
           return location unless kept
           raise Failed, "it is not where Windows says" unless same_file?(location, spare)
 
@@ -70,10 +71,11 @@ module FileOrganizer
       # The shell goes by the settings of the Recycle Bin from when PowerShell
       # was started. Once they have changed, that does nothing any more but say
       # that it is outdated, and end.
-      def recycle(program, path, kept, size)
-        question = { "path" => path.tr("/", "\\"), "size" => size, "mustFit" => !kept }
+      def recycle(program, path, size, kept)
+        question = { "path" => path.tr("/", "\\"), "size" => size }
         answer = program.ask(question)
         answer = program.ask(question) if answer["outdated"]
+        raise Failed, "somebody is changing the settings of the Recycle Bin" if answer["outdated"]
         return answer["location"].tr("\\", "/") if answer["location"]
         raise Unavailable, answer["unavailable"] if answer["unavailable"]
         raise Unavailable, "Windows would have deleted it for good" if answer["deleted"] && kept

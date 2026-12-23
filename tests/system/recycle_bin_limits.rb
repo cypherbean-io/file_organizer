@@ -15,6 +15,7 @@ class TestRecycleBinLimits < Minitest::Test
   include OrganizerTest
 
   BINS = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume'
+  POLICIES = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer'
 
   def assert_kept(file)
     error = assert_raises(Trash::Unavailable) do
@@ -161,8 +162,7 @@ class TestRecycleBinLimits < Minitest::Test
   def test_files_that_only_fit_one_by_one_do_not_push_each_other_out
     with_disk("ntfs") do
       end_powershell
-      files = Array.new(4) { |i| "V:/photos/#{i}.bin" }
-      files.each { |file| File.binwrite(file, "\0" * (2 << 20)) }
+      files = big_ones
       places = with_bin("MaxCapacity", 5, disk: "V:", anew: false) { files.map { |file| try_to_put(file) } }
       assert_all_there(places)
       assert_equal files.last(2), places.last(2)
@@ -176,6 +176,80 @@ class TestRecycleBinLimits < Minitest::Test
     end
   ensure
     end_powershell
+  end
+
+  # As from several tabs. Each could find room for its own file.
+  def test_files_that_go_at_once_do_not_push_each_other_out
+    with_disk("ntfs") do
+      with_bin("MaxCapacity", 5, disk: "V:") do
+        places = big_ones.map { |file| Thread.new { try_to_put(file) } }.map(&:value)
+        assert_all_there(places)
+        assert_equal 2, places.grep(/RECYCLE/).size
+      end
+    end
+  end
+
+  # It is a share of the disk, in percent.
+  def test_a_size_that_an_administrator_laid_down_counts_too
+    with_disk("ntfs") do
+      with_policy("RecycleBinSize", 5) do
+        places = big_ones.map { |file| try_to_put(file) }
+        assert_all_there(places)
+        assert_equal 2, places.grep(/RECYCLE/).size
+      end
+    end
+  end
+
+  # Then its Recycle Bin is not the one of the drive that the path begins with.
+  def test_a_disk_in_a_folder_has_a_recycle_bin_of_its_own
+    folder = mkdir("disk")
+    with_disk("ntfs") do
+      run!("mountvol", folder.tr("/", "\\"), `mountvol V: /L`.strip)
+      with_bin("MaxCapacity", 5, disk: "V:") do
+        places = big_ones.map { |file| try_to_put(file.sub("V:", folder)) }
+        assert_all_there(places)
+        assert_equal 2, places.grep(/RECYCLE/).size
+      end
+    ensure
+      system("mountvol", folder.tr("/", "\\"), "/D")
+    end
+  end
+
+  def big_ones(count = 4)
+    Array.new(count) { |i| "V:/photos/#{i}.bin".tap { |file| File.binwrite(file, "\0" * (2 << 20)) } }
+  end
+
+  def with_policy(name, value, key: POLICIES)
+    end_powershell
+    run!("reg", "add", key, "/v", name, "/t", "REG_DWORD", "/d", value.to_s, "/f")
+    yield
+  ensure
+    system("reg", "delete", key, "/v", name, "/f", out: File::NULL)
+    end_powershell
+  end
+
+  # Temporary: what Windows does if it is not kept from it.
+  def test_what_windows_does
+    script = write("unchecked.ps1", File.read(Trash::Windows::SCRIPT).sub("$obstacle = Obstacle $question", "$obstacle = $null"))
+    try = lambda do |label, count = 4|
+      end_powershell
+      files = big_ones(count)
+      places = files.map { |file| try_to_put(file) }
+      sleep 1.5
+      volume = `mountvol V: /L`[/\{[^}]+\}/]
+      puts "    #{name}: #{label}: #{places.map { |place| File.exist?(place) ? 1 : 0 }.join} | #{`reg query "#{BINS}\\#{volume}" 2>&1`.split.drop(1).join(' ')}"
+      system("powershell.exe", "-NoProfile", "-Command", "Clear-RecycleBin -DriveLetter V -Force", out: File::NULL, err: File::NULL)
+    end
+    with_constant(Trash::Windows, :SCRIPT, script) do
+      with_disk("ntfs") do
+        with_policy("RecycleBinSize", 5) { try.call("policy 5 for the user, nothing set before") }
+        with_policy("RecycleBinSize", 5, key: POLICIES.sub("HKCU", "HKLM")) { try.call("policy 5 for the computer") }
+        with_bin("MaxCapacity", 50, disk: "V:") { with_policy("RecycleBinSize", 5) { try.call("policy 5, set 50") } }
+        with_bin("MaxCapacity", 5, disk: "V:") { with_policy("RecycleBinSize", 50) { try.call("policy 50, set 5") } }
+        try.call("nothing", 8)
+        puts "    #{name}: #{`fsutil volume diskfree V:`.lines.map(&:strip).first(3).join(' ')}"
+      end
+    end
   end
 
   # Returns where the file is afterwards.
@@ -231,8 +305,8 @@ class TestRecycleBinLimits < Minitest::Test
   UNAWARE = <<~RUBY
     require #{File.expand_path('../../lib/file_organizer', __dir__).dump}
     FileOrganizer::Trash::Windows.singleton_class.prepend(Module.new do
-      def recycle(program, path, kept, _size)
-        super(program, path, kept, 0)
+      def recycle(program, path, _size, kept)
+        super(program, path, 0, kept)
       end
     end)
   RUBY
@@ -276,6 +350,20 @@ class TestRecycleBinLimits < Minitest::Test
     end
   end
 
+  # Right when Windows has deleted it, and it only has its second name left.
+  def test_quitting_the_moment_windows_has_deleted_the_file_does_not_lose_it
+    with_a_file_windows_deletes do |file|
+      said = Array.new(8) do
+        assert_survives(file, 0) do
+          unaware("$stdout.sync = true; Thread.new { FileOrganizer::Trash.put(#{file.dump}) rescue nil; print 'late'; exit! }; " \
+                  "nil while File.exist?(#{file.dump}); print 'caught'")
+        end
+      end
+      puts "    #{name}: #{said.tally}"
+      assert_includes said, "caught"
+    end
+  end
+
   # The same for one that comes later, when PowerShell is running already.
   def test_quitting_during_a_later_file_never_loses_it
     with_a_file_windows_deletes do |file|
@@ -295,12 +383,14 @@ class TestRecycleBinLimits < Minitest::Test
   def assert_survives(file, wait)
     label = "after #{wait} s"
     File.binwrite(file, "\0" * (3 << 20))
-    took = seconds { yield }
+    said = nil
+    took = seconds { said = yield }
     assert_operator took, :>=, wait, "it was not quit when it should have been"
     sleep 1
     puts "    #{name}: #{label}: #{big_files.inspect}, #{took.round(1)} s in all"
     refute_empty big_files, label
     big_files.each { |left| File.unlink(left) }
+    said
   end
 
   def on_the_network(file)

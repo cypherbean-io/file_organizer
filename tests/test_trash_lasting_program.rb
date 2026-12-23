@@ -143,6 +143,18 @@ class TestTrashLastingProgram < Minitest::Test
     refute asking.waiting?
   end
 
+  def test_one_that_said_its_last_word_and_cannot_be_stopped_may_be_at_work
+    asking = program("puts JSON.generate(ok: true); $stdout.flush; sleep 30")
+    with_constant(FileOrganizer::Trash::SystemProgram, :LAST_WORDS_SECONDS, 0.2) do
+      Process.stub(:kill, ->(*) { raise Errno::EPERM }) { assert_equal({ "ok" => true }, ask(asking)) }
+    end
+
+    assert asking.at_work?
+    refute asking.waiting?
+  ensure
+    asking.close
+  end
+
   def test_one_that_does_not_read_its_question_is_heard_all_the_same
     assert_equal({ "ok" => true }, ask(program("puts JSON.generate(ok: true)"), "x" * (1 << 20)))
   end
