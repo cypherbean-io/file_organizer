@@ -2,36 +2,12 @@
 
 require_relative "helper"
 
-# Against the Trash of the system the tests run on: the real one on macOS and
-# Windows, and on Linux one in the scratch folder, which is found the same
-# way. Whatever is put there is taken out again.
+# Against the Trash of the system that the tests run on (see TrashTest).
 class TestTrash < Minitest::Test
-  include OrganizerTest
-
-  def setup
-    super
-    @data_home = ENV["XDG_DATA_HOME"]
-    ENV["XDG_DATA_HOME"] = mkdir("data")
-    @trashed = []
-  end
-
-  def teardown
-    ENV["XDG_DATA_HOME"] = @data_home
-    @trashed.each { |location| take_out(location) }
-    super
-  end
-
-  # Windows keeps what it knows about "$R123.txt" in "$I123.txt".
-  def take_out(location)
-    File.unlink(location)
-    record = File.basename(location).sub(/\A\$R/, "$I")
-    File.unlink(File.join(File.dirname(location), record)) if record.start_with?("$I")
-  rescue SystemCallError
-    nil
-  end
+  include TrashTest
 
   def put(file)
-    Trash.put(file).tap { |location| @trashed << location }
+    Trash.put(file)
   end
 
   def test_the_file_leaves_its_folder_and_is_in_the_trash
@@ -48,7 +24,7 @@ class TestTrash < Minitest::Test
       refute_path_exists path(name)
       assert_equal "content of #{name}", File.read(location, encoding: "UTF-8")
     end
-    assert_empty Dir.children(@dir) - ["data"]
+    assert_empty Dir.children(@dir)
   end
 
   def test_two_files_of_the_same_name_are_both_kept

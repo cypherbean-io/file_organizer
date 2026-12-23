@@ -33,6 +33,18 @@ module FileOrganizer
       finish(Operations.rename(path, new_name, dry_run: dry_run))
     end
 
+    # Can be undone, so a y/N will do. Where there is no Trash, deleting for
+    # good is offered in its place, and takes the whole word "yes".
+    def trash(path, dry_run: false)
+      return path unless Console.confirm?("Move #{Console.safe(File.basename(path))} to the #{Trash.name}?")
+
+      result = Operations.trash(path, dry_run: dry_run)
+      return finish(result) unless result.no_trash?
+
+      report(result)
+      delete(path, dry_run: dry_run)
+    end
+
     def delete(path, dry_run: false)
       label = Console.safe(File.basename(path))
       return path unless Console.confirm_exactly_yes?("Permanently delete #{label}?")

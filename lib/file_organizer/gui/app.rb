@@ -37,7 +37,7 @@ module FileOrganizer
 
       # Routes that change a file or hand it to another program. Read-only mode
       # refuses every one of them on the server, whatever the page shows.
-      MUTATING_ROUTES = %w[/api/rename /api/copy /api/move /api/delete /api/open].freeze
+      MUTATING_ROUTES = %w[/api/rename /api/copy /api/move /api/trash /api/delete /api/open].freeze
 
       # What a read may be labelled: from our page, or "none", which is the
       # person's own doing — a picture opened in a tab of its own, say.
@@ -97,6 +97,7 @@ module FileOrganizer
         when "/api/rename" then rename(request)
         when "/api/copy" then transfer(request, :copy)
         when "/api/move" then transfer(request, :move)
+        when "/api/trash" then trash(request)
         when "/api/delete" then delete(request)
         when "/api/open" then open_file(request)
         when "/api/folder" then change_folder(request)
@@ -161,6 +162,7 @@ module FileOrganizer
                         "mode" => @session.mode.to_s,
                         "readOnly" => @session.read_only?,
                         "dryRun" => @session.dry_run?,
+                        "trashName" => Trash.name,
                         "version" => VERSION,
                         "separator" => File::SEPARATOR
                       })
@@ -326,6 +328,15 @@ module FileOrganizer
 
         missing = Operations.check_transfer(path, destination).folders || []
         missing.select { |folder| agreed.include?(Console.safe(folder)) }
+      end
+
+      # The status "no_trash" means that the file is still in its place. The
+      # page then offers to delete it for good, in a request of its own.
+      def trash(request)
+        with_file(request) do |info, generation|
+          result = @session.taking_away(info) { Operations.trash(info.path, dry_run: @session.dry_run?) }
+          report(result, generation)
+        end
       end
 
       # The typed confirmation is enforced here, not only in the page: nothing

@@ -16,9 +16,10 @@ class TestCLIMenuParsing < Minitest::Test
   end
 
   def test_single_letters_and_full_words_select_actions
-    assert_equal :delete, normalize("d")
-    assert_equal :delete, normalize("delete")
-    assert_equal :delete, normalize("DELETE")
+    assert_equal :trash, normalize("d")
+    assert_equal :trash, normalize("delete")
+    assert_equal :trash, normalize("DELETE")
+    assert_equal :delete, normalize("p")
     assert_equal :move, normalize("m")
     assert_equal :quit, normalize("q")
   end
@@ -113,7 +114,7 @@ class TestCLIReadOnlyMode < Minitest::Test
 
   def test_mutating_actions_are_refused
     cli = CLI.new(["--read-only", @dir])
-    %i[open rename copy move delete].each do |action|
+    %i[open rename copy move trash delete].each do |action|
       refute answering { cli.send(:permitted?, action) }
     end
     assert answering { cli.send(:permitted?, :view) }
@@ -151,9 +152,17 @@ class TestCLISession < Minitest::Test
 
   def test_dry_run_reports_a_delete_without_performing_it
     file = write("keep.txt")
-    answering("d", "yes", "q") { CLI.new(["--dry-run", @dir]).run }
+    answering("p", "yes", "q") { CLI.new(["--dry-run", @dir]).run }
 
     assert_includes output, "[dry run] would delete"
+    assert_path_exists file
+  end
+
+  def test_dry_run_reports_a_move_to_the_trash_without_performing_it
+    file = write("keep.txt")
+    answering("d", "y", "q") { CLI.new(["--dry-run", @dir]).run }
+
+    assert_includes output, "[dry run] would move"
     assert_path_exists file
   end
 
@@ -257,11 +266,11 @@ end
 class TestCLIErrorMessages < Minitest::Test
   include OrganizerTest
 
-  HOSTILE = "a\e]0;PWNED\a.txt"
+  HOSTILE = "a#{OrganizerTest::GARBLING}.txt"
 
   def assert_escaped(text)
-    refute_includes text, "\e"
-    assert_includes text, "\\x1B"
+    refute_includes text, GARBLING
+    assert_includes text, GARBLING_SHOWN
   end
 
   def test_a_failed_checksum_shows_the_name_escaped
@@ -286,8 +295,8 @@ class TestCLIErrorMessages < Minitest::Test
 
   # The new name cannot hold control characters, but the folder's can.
   def test_a_file_lost_right_after_its_rename_shows_the_path_escaped
-    info = FileInfo.new(write("dir\e[31m/before.txt"))
-    renamed = path("dir\e[31m/after.txt")
+    info = FileInfo.new(write("dir#{GARBLING}/before.txt"))
+    renamed = path("dir#{GARBLING}/after.txt")
     unlink = File.method(:unlink)
     answering("after.txt", "y") do
       File.stub(:unlink, ->(name) { unlink.call(name) && unlink.call(renamed) }) do
@@ -301,7 +310,7 @@ class TestCLIErrorMessages < Minitest::Test
 
   # What a "*" in a folder with a hostile file name turns into.
   def test_a_rejected_option_is_shown_escaped
-    _, err = capture_io { assert_raises(SystemExit) { CLI.new(["--x\e]0;PWNED\a"]) } }
+    _, err = capture_io { assert_raises(SystemExit) { CLI.new(["--x#{GARBLING}"]) } }
 
     assert_includes err, "invalid option"
     assert_escaped err

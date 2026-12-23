@@ -414,7 +414,7 @@ class TestGuiAppFileIds < Minitest::Test
 
   def test_traversal_ids_cannot_reach_a_write
     stub_opener do |calls|
-      %w[/api/delete /api/rename /api/open /api/copy /api/move].each do |route|
+      %w[/api/trash /api/delete /api/rename /api/open /api/copy /api/move].each do |route|
         response = post(route, { "id" => id("../secret.txt"), "confirm" => "yes", "name" => "stolen.txt",
                                  "destination" => @root })
         assert_equal 404, response.status, route
@@ -613,7 +613,7 @@ class TestGuiAppWrites < Minitest::Test
 
   def test_writes_cannot_be_reached_with_a_get
     file = write("keep.txt")
-    %w[/api/delete /api/rename /api/move /api/open].each do |route|
+    %w[/api/trash /api/delete /api/rename /api/move /api/open].each do |route|
       assert_equal 404, get("#{route}?id=#{id('keep.txt')}&confirm=yes&name=x.txt").status, route
     end
     assert_path_exists file
@@ -641,6 +641,7 @@ class TestGuiAppReadOnly < Minitest::Test
       "/api/rename" => { "id" => file, "name" => "renamed.txt" },
       "/api/copy" => { "id" => file, "destination" => @destination, "overwrite" => true },
       "/api/move" => { "id" => file, "destination" => @destination, "overwrite" => true },
+      "/api/trash" => { "id" => file },
       "/api/delete" => { "id" => file, "confirm" => "yes" },
       "/api/open" => { "id" => file, "confirm" => "yes" }
     }
@@ -690,10 +691,10 @@ class TestGuiAppReadOnly < Minitest::Test
   # Nothing can be changed in read-only mode, so a system folder can be
   # browsed without the confirmation a writable session asks for.
   def test_a_system_folder_needs_no_confirmation
-    result = json(post("/api/folder", { "path" => "/etc" }))
+    result = json(post("/api/folder", { "path" => SYSTEM_FOLDER }))
 
     assert_equal "ok", result["status"]
-    assert_equal "/etc", session.directory
+    assert_equal SYSTEM_FOLDER, session.directory
   end
 
   def test_read_only_wins_over_dry_run
@@ -836,11 +837,20 @@ class TestGuiAppOpen < Minitest::Test
 
   def test_executables_and_symlinks_are_never_opened
     write("tool", "\x7FELF\x02\x01\x01\x00padding".b)
-    File.chmod(0o755, write("run.txt", "hello\n"))
     File.symlink(write("target.txt"), path("link.txt"))
 
+    assert_never_opened("tool", "link.txt")
+  end
+
+  def test_files_with_the_executable_bit_are_never_opened
+    File.chmod(0o755, write("run.txt", "hello\n"))
+
+    assert_never_opened("run.txt")
+  end
+
+  def assert_never_opened(*names)
     stub_opener do |calls|
-      %w[tool run.txt link.txt].each do |name|
+      names.each do |name|
         assert_equal "error", open_file(name, "confirm" => "yes")["status"], name
       end
       assert_empty calls
@@ -1006,7 +1016,7 @@ class TestGuiAppFolder < Minitest::Test
   end
 
   def test_a_symlink_to_a_system_folder_still_needs_confirmation
-    File.symlink("/etc", path("settings"))
+    File.symlink(SYSTEM_FOLDER, path("settings"))
     result = change(path("settings"))
 
     assert_equal "confirm", result["status"]
@@ -1014,10 +1024,10 @@ class TestGuiAppFolder < Minitest::Test
   end
 
   def test_a_system_folder_is_entered_once_confirmed
-    result = change("/etc", "confirm" => "yes")
+    result = change(SYSTEM_FOLDER, "confirm" => "yes")
 
     assert_equal "ok", result["status"]
-    assert_equal "/etc", session.directory
+    assert_equal SYSTEM_FOLDER, session.directory
   end
 
   def test_unusable_folders_are_reported_and_nothing_changes
@@ -1199,7 +1209,7 @@ class TestGuiAppSession < Minitest::Test
 
   def test_session_payload_describes_the_folder_and_its_flags
     mkdir("sub")
-    mkdir("evil\e[2J")
+    mkdir("evil#{GARBLING}")
     write("file.txt")
     data = json(get("/api/session"))
 
@@ -1211,7 +1221,7 @@ class TestGuiAppSession < Minitest::Test
     assert_equal VERSION, data["version"]
     assert_equal "/", data["separator"]
     assert_equal true, data["exactPath"]
-    # "evil\\x1B[2J", as it would be shown, is the name of another folder.
+    # The other one, as it would be shown, is the name of another folder.
     assert_equal [{ "name" => "sub", "path" => path("sub") }], data["subdirectories"]
   end
 
@@ -1328,7 +1338,7 @@ class TestGuiAppRecentFolders < Minitest::Test
   # The page sends a path back as it was shown, so one that had to be escaped
   # would come back as the name of another folder.
   def test_a_folder_whose_name_cannot_be_shown_as_it_is_is_not_offered
-    odd = mkdir("evil\e[2J")
+    odd = mkdir("evil#{GARBLING}")
     post("/api/copy", { "id" => id("report.txt"), "destination" => odd })
     assert_path_exists File.join(odd, "report.txt")
 
@@ -1505,9 +1515,9 @@ class TestGuiAppDuplicates < Minitest::Test
   end
 
   def test_an_odd_name_reaches_the_page_as_safe_text
-    2.times { |number| write("a\e[31m#{number}.txt") }
+    2.times { |number| write("a#{GARBLING}#{number}.txt") }
 
-    assert_equal(["a\\x1B[31m0.txt", "a\\x1B[31m1.txt"], duplicates["pending"].map { |file| file["name"] })
+    assert_equal(["a#{GARBLING_SHOWN}0.txt", "a#{GARBLING_SHOWN}1.txt"], duplicates["pending"].map { |file| file["name"] })
   end
 
   # Or a folder with more of them than are remembered would never be done.
@@ -1594,6 +1604,8 @@ class TestGuiAppDuplicates < Minitest::Test
   def test_a_copy_is_not_moved_once_the_one_to_stay_has_changed
     two_copies
     File.binwrite(path("b.txt"), "else\n")
+    # The clock of Windows is too coarse to tell this from the writing before.
+    File.utime(Time.now, Time.now + 1, path("b.txt"))
 
     assert_equal "alone", move_leaving([id("b.txt")])["status"]
     assert_path_exists path("a.txt")
@@ -1685,5 +1697,65 @@ class TestGuiAppDuplicates < Minitest::Test
     end
 
     assert_equal([%w[a.txt b.txt c.txt]], duplicates["groups"].map { |group| names(group) })
+  end
+end
+
+class TestGuiAppTrash < Minitest::Test
+  include GuiAppTest
+  include TrashTest
+
+  def trash(name)
+    json(post("/api/trash", { "id" => id(name) }))
+  end
+
+  def test_the_file_goes_to_the_trash
+    write("notes.txt", "keep me\n")
+    result = trash("notes.txt")
+
+    assert_equal "ok", result["status"], result["message"]
+    assert_nil result["id"]
+    assert_equal ["keep me\n"], trashed
+    refute_path_exists path("notes.txt")
+  end
+
+  # The page then offers to delete it for good, which is another request with
+  # a confirmation of its own.
+  def test_without_a_trash_the_file_stays_and_the_page_is_told
+    file = write("notes.txt")
+    result = without_a_trash { trash("notes.txt") }
+
+    assert_equal "no_trash", result["status"]
+    assert_equal id("notes.txt"), result["id"]
+    assert_includes result["message"], "has no Trash"
+    assert_path_exists file
+  end
+
+  def test_no_confirmation_turns_it_into_a_delete
+    file = write("notes.txt")
+    without_a_trash do
+      assert_equal "no_trash", json(post("/api/trash", { "id" => id("notes.txt"), "confirm" => "yes" }))["status"]
+    end
+    assert_path_exists file
+  end
+
+  def test_dry_run_reports_and_moves_nothing
+    build_app(dry_run: true)
+    file = write("notes.txt")
+
+    assert_includes trash("notes.txt")["message"], "[dry run] would move"
+    assert_path_exists file
+    assert_empty trashed
+  end
+
+  def test_writes_from_elsewhere_are_refused
+    file = write("notes.txt")
+    response = post("/api/trash", { "id" => id("notes.txt") }, headers: { "origin" => "http://evil.example" })
+
+    assert_equal 403, response.status
+    assert_path_exists file
+  end
+
+  def test_the_page_learns_what_the_trash_is_called_here
+    assert_equal Trash.name, json(get("/api/session"))["trashName"]
   end
 end

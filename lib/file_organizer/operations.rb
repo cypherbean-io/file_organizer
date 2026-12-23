@@ -62,6 +62,12 @@ module FileOrganizer
         status == :missing
       end
 
+      # The file is still in its place, because there is no Trash for it.
+      # Whether to delete it for good instead is another question.
+      def no_trash?
+        status == :no_trash
+      end
+
       def error?
         status == :error
       end
@@ -125,7 +131,20 @@ module FileOrganizer
       name.b.downcase
     end
 
-    # --- delete ---------------------------------------------------------------
+    # --- trash and delete -----------------------------------------------------
+
+    # Never deletes anything: where there is no Trash the file stays.
+    def trash(path, dry_run: false)
+      name = File.basename(path)
+      return preview(path, "move #{name} to the #{Trash.name}") if dry_run
+
+      Trash.put(path)
+      success(nil, "Moved #{name} to the #{Trash.name}.")
+    rescue Trash::Unavailable => e
+      Result.new(status: :no_trash, path: path, message: "#{name} cannot go to the #{Trash.name}: #{e.message}.")
+    rescue Trash::Failed, SystemCallError => e
+      failure(present?(path) ? path : nil, "Could not move #{name} to the #{Trash.name}: #{e.message}.")
+    end
 
     def delete(path, dry_run: false)
       return preview(path, "delete #{File.basename(path)}") if dry_run
@@ -265,11 +284,12 @@ module FileOrganizer
     end
 
     # Nothing by that name. A link counts as something, even one that leads
-    # nowhere, and so does a name we are not allowed to look up.
+    # nowhere, and so does a name we are not allowed to look up. EINVAL is
+    # what Windows says to a name that it does not allow.
     def absent?(path)
       File.lstat(path)
       false
-    rescue Errno::ENOENT, Errno::ENOTDIR, Errno::ENAMETOOLONG
+    rescue Errno::ENOENT, Errno::ENOTDIR, Errno::ENAMETOOLONG, Errno::EINVAL
       true
     rescue SystemCallError
       false

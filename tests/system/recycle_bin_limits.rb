@@ -28,9 +28,9 @@ class TestRecycleBinLimits < Minitest::Test
     assert system(*command, out: File::NULL), command.join(" ")
   end
 
-  # Runs the block with a setting for the Recycle Bin of the disk of +dir+.
-  def with_bin(setting, value)
-    volume = `mountvol #{@dir[0, 2]} /L`[/\{[^}]+\}/]
+  # Runs the block with a setting for the Recycle Bin of a disk.
+  def with_bin(setting, value, disk: @dir[0, 2])
+    volume = `mountvol #{disk} /L`[/\{[^}]+\}/]
     key = "#{BINS}\\#{volume}"
     run!("reg", "add", key, "/v", "MaxCapacity", "/t", "REG_DWORD", "/d", "5000", "/f")
     run!("reg", "add", key, "/v", "NukeOnDelete", "/t", "REG_DWORD", "/d", "0", "/f")
@@ -38,6 +38,41 @@ class TestRecycleBinLimits < Minitest::Test
     yield
   ensure
     system("reg", "delete", key, "/f", out: File::NULL) if volume
+  end
+
+  # Runs the block with a disk that knows no second names for files, as most
+  # USB sticks and many external disks do not.
+  def with_exfat_disk
+    image = path("disk.vhd").tr("/", "\\")
+    diskpart("create vdisk file=\"#{image}\" maximum=100", "select vdisk file=\"#{image}\"", "attach vdisk",
+             "create partition primary", "format fs=exfat quick label=test", "assign letter=V")
+    FileUtils.mkdir_p("V:/photos")
+    yield "V:/photos/notes.txt"
+  ensure
+    diskpart("select vdisk file=\"#{image}\"", "detach vdisk")
+  end
+
+  def diskpart(*commands)
+    script = write("diskpart.txt", commands.join("\r\n"))
+    run!("diskpart", "/s", script.tr("/", "\\"))
+  end
+
+  def test_a_disk_without_second_names
+    with_exfat_disk do |file|
+      File.write(file, "keep me\n")
+      assert_raises(SystemCallError, NotImplementedError) { File.link(file, "#{file}.link") }
+
+      with_bin("MaxCapacity", 1, disk: "V:") do
+        File.write("V:/photos/big.bin", "\0" * (3 << 20))
+        assert_kept("V:/photos/big.bin")
+        location = Trash.put(file)
+        puts "    #{name}: #{location}"
+        assert_equal "keep me\n", File.read(location)
+      end
+
+      File.write(file, "keep me\n")
+      assert_kept(file) # nobody has set how much fits
+    end
   end
 
   def on_the_network(file)
@@ -90,9 +125,10 @@ class TestRecycleBinLimits < Minitest::Test
   end
 
   def test_a_path_longer_than_windows_programs_expect
-    folder = File.join(@dir, *Array.new(6) { "long" * 15 })
+    folder = File.join(@dir, "long" * 30)
     FileUtils.mkdir_p(folder)
-    file = File.join(folder, "notes.txt")
+    file = File.join(folder, "#{'notes' * 25}.txt")
+    assert_operator file.size, :>, 260
     File.write(file, "keep me\n")
     kept = begin
       Trash.put(file)

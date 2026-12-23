@@ -15,6 +15,9 @@ module FileOrganizer
       # program can, and macOS may first ask for access to a folder.
       TIMEOUT_SECONDS = 60
 
+      # For what it wrote to arrive once it has ended.
+      LAST_WORDS_SECONDS = 5
+
       module_function
 
       # Returns the answer as a Hash.
@@ -42,11 +45,18 @@ module FileOrganizer
           [stdin, stdout, stderr].each(&:binmode)
           readers = [stdout, stderr].map { |stream| Thread.new { stream.read } }
           hand_over(stdin, input)
-          next readers.map(&:value) if process.join(timeout)
+          next readers.map(&:value) if process.join(timeout) && readers.all? { |reader| reader.join(LAST_WORDS_SECONDS) }
 
-          Process.kill(:KILL, process.pid)
+          readers.each(&:kill)
+          stop(process)
           raise Failed, "the system did not answer within #{timeout} seconds"
         end
+      end
+
+      def stop(process)
+        Process.kill(:KILL, process.pid)
+      rescue Errno::ESRCH # it has ended just now
+        nil
       end
 
       def hand_over(stdin, input)

@@ -135,7 +135,7 @@ class TestOperationsRename < Minitest::Test
   # rename of the file onto itself, not a collision with another file.
   def test_a_name_that_is_the_same_file_is_not_a_collision
     file = write("notes.txt", "keep me\n")
-    File.link(file, path("Notes.txt"))
+    File.link(file, path("Notes.txt")) unless File.exist?(path("Notes.txt"))
     assert File.identical?(file, path("Notes.txt"))
 
     check = Operations.check_rename(file, "Notes.txt")
@@ -189,8 +189,8 @@ class TestOperationsRename < Minitest::Test
 
   # An existing name with a control character in it is a single path
   # component, so the file can still be renamed to something clean.
-  def test_a_file_with_a_control_character_in_its_name_can_be_cleaned_up
-    file = write("bell\a.txt", "content\n")
+  def test_a_file_with_an_odd_character_in_its_name_can_be_cleaned_up
+    file = write("odd#{GARBLING}.txt", "content\n")
     result = Operations.rename(file, "clean.txt")
 
     assert result.ok?, result.message
@@ -494,11 +494,12 @@ class TestOperationsTransfer < Minitest::Test
 
   def test_copy_over_an_existing_file_takes_the_source_mode
     File.chmod(0o640, @source)
+    mode = File.stat(@source).mode & 0o7777 # not 0o640 on Windows, which only knows read-only
     File.binwrite(@target, "original\n")
     File.chmod(0o666, @target)
 
     assert Operations.copy(@source, @destination, overwrite: true).ok?
-    assert_equal 0o640, File.stat(@target).mode & 0o7777
+    assert_equal mode, File.stat(@target).mode & 0o7777
   end
 
   def test_dry_run_reports_without_transferring
@@ -598,6 +599,7 @@ class TestOperationsTransfer < Minitest::Test
     stamp = Time.now - 3600
     File.utime(stamp, stamp, @source)
     source_inode = File.stat(@source).ino
+    mode = File.stat(@source).mode & 0o7777
 
     result = across_filesystems { Operations.move(@source, @destination) }
 
@@ -605,7 +607,7 @@ class TestOperationsTransfer < Minitest::Test
     assert_nil result.path
     refute_path_exists @source
     assert_equal "payload\n", File.read(@target)
-    assert_equal 0o640, File.stat(@target).mode & 0o7777
+    assert_equal mode, File.stat(@target).mode & 0o7777
     assert_equal stamp.to_i, File.mtime(@target).to_i
     refute_equal source_inode, File.stat(@target).ino, "the fallback copy really ran"
   end
@@ -992,7 +994,7 @@ class TestOperationsNewFolder < Minitest::Test
   # Regression: naming the folder in a message with a character its encoding
   # does not have raised, and ended the program.
   def test_an_invalid_name_in_another_encoding_is_an_error_not_an_exception
-    name = "\xE9\\x".dup.force_encoding(Encoding::ISO_8859_1)
+    name = "\xE9#{WINDOWS ? "\a" : "\\"}x".dup.force_encoding(Encoding::ISO_8859_1)
     result = Operations.copy(@source, name)
 
     assert result.error?, result.inspect
@@ -1036,7 +1038,9 @@ class TestOperationsNewFolder < Minitest::Test
   end
 
   def test_folder_names_follow_the_rules_for_new_file_names
-    ["bell\a", "esc\e[31m", "back\\slash", "csi\u009B31m", "x" * 256].each do |name|
+    names = ["bell\a", "esc\e[31m", "back\\slash", "csi\u009B31m", "x" * 256]
+    names.delete("back\\slash") if File::ALT_SEPARATOR # there it separates two folders
+    names.each do |name|
       [name, "fine/#{name}", "#{name}/fine"].each do |folder|
         result = Operations.copy(@source, path(folder), **every_level(path(folder)))
         assert result.error?, folder.inspect
@@ -1156,5 +1160,49 @@ class TestOperationsNewFolder < Minitest::Test
     assert_equal target, Operations.copy(@source, @new, create_folders: [@new]).target
     assert_nil Operations.copy(@source, File.dirname(@source)).target, "nothing to do"
     assert_equal path("src/dest/report.txt"), Operations.move(@source, "dest", create_folders: [path("src/dest")]).target
+  end
+end
+
+class TestOperationsTrash < Minitest::Test
+  include TrashTest
+
+  def test_the_file_goes_to_the_trash
+    result = Operations.trash(write("notes.txt", "keep me\n"))
+
+    assert result.ok?, result.message
+    assert_nil result.path
+    assert_equal "Moved notes.txt to the #{Trash.name}.", result.message
+    assert_equal ["keep me\n"], trashed
+    refute_path_exists path("notes.txt")
+  end
+
+  def test_dry_run_leaves_the_file_where_it_is
+    file = write("notes.txt")
+    result = Operations.trash(file, dry_run: true)
+
+    assert_equal file, result.path
+    assert_equal "[dry run] would move notes.txt to the #{Trash.name}.", result.message
+    assert_empty trashed
+    assert_path_exists file
+  end
+
+  # It says so, and that is all: nothing is deleted in its place.
+  def test_without_a_trash_the_file_stays
+    file = write("notes.txt")
+    result = without_a_trash { Operations.trash(file) }
+
+    assert result.no_trash?
+    refute result.ok?
+    assert_equal file, result.path
+    assert_equal "notes.txt cannot go to the #{Trash.name}: the disk it is on has no Trash.", result.message
+    assert_path_exists file
+  end
+
+  def test_a_file_that_is_gone_is_an_error
+    result = Operations.trash(path("gone.txt"))
+
+    assert result.error?
+    assert_nil result.path
+    assert_includes result.message, "Could not move gone.txt to the #{Trash.name}"
   end
 end

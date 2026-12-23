@@ -75,10 +75,12 @@ class TestDirectoryEntries < Minitest::Test
   end
 
   def test_sorts_case_insensitively_with_case_breaking_ties
-    %w[b.txt C.txt a.txt A.txt].each { |name| write(name) }
+    %w[b.txt C.txt a.txt].each { |name| write(name) }
     entries, = Directory.entries(@dir)
 
-    assert_equal %w[A.txt a.txt b.txt C.txt], entries.map(&:name)
+    assert_equal %w[a.txt b.txt C.txt], entries.map(&:name)
+    # Not every file system can hold both "a.txt" and "A.txt".
+    assert_equal %w[A.txt a.txt b.txt C.txt], Directory.sort_names(%w[b.txt C.txt a.txt A.txt])
   end
 
   # Regression: sorting called String#downcase on the raw name, which raises
@@ -250,7 +252,7 @@ class TestDirectoryGuarded < Minitest::Test
   end
 
   def test_a_symlink_to_a_guarded_directory_is_guarded
-    File.symlink("/etc", path("settings"))
+    File.symlink(SYSTEM_FOLDER, path("settings"))
     assert Directory.guarded?(path("settings"))
   end
 end
@@ -591,10 +593,13 @@ class TestFileInfoSafety < Minitest::Test
     end
   end
 
-  def test_executables_are_not_openable
+  def test_files_with_the_executable_bit_are_not_openable
     script = write("tool.txt", "plain text\n")
     File.chmod(0o755, script)
     refute FileInfo.new(script).openable?
+  end
+
+  def test_executables_are_not_openable
     refute FileInfo.new(write("binary.dat", "\x7FELF\x02\x01\x01".b + ("\x00".b * 32))).openable?
   end
 

@@ -27,9 +27,19 @@ module OrganizerTest
 
   attr_reader :output
 
+  WINDOWS = RbConfig::CONFIG["host_os"].match?(/mswin|mingw|cygwin/i)
+  MAC = RbConfig::CONFIG["host_os"].match?(/darwin/i)
+
   # macOS keeps its temporary folders below /private/var, which the program
   # rightly takes for a system folder and asks about.
-  SCRATCH = RbConfig::CONFIG["host_os"].match?(/darwin/i) ? "/private/tmp" : Dir.tmpdir
+  SCRATCH = MAC ? "/private/tmp" : Dir.tmpdir
+
+  SYSTEM_FOLDER = WINDOWS ? "C:/Windows" : "/etc"
+
+  # Something to have in a file name that would garble the screen, and what is
+  # to be shown for it. Windows allows no control characters in names, but it
+  # does allow the one that turns the direction of writing around.
+  GARBLING, GARBLING_SHOWN = WINDOWS ? ["\u202E", "\\u{202E}"] : ["\e[2J", "\\x1B[2J"]
 
   def setup
     @dir = Dir.mktmpdir("file_organizer_test", SCRATCH)
@@ -88,5 +98,63 @@ module OrganizerTest
     OrganizerTest::OpenCounter.count
   ensure
     OrganizerTest::OpenCounter.count = nil
+  end
+end
+
+# For tests that put files into the Trash: the real one of the system on
+# macOS and Windows, and on Linux one in a scratch folder. Whatever a test
+# puts there is taken out again.
+module TrashTest
+  include OrganizerTest
+
+  module Locations
+    class << self
+      attr_accessor :list
+    end
+
+    def put(path)
+      super.tap { |location| Locations.list&.push(location) }
+    end
+  end
+  FileOrganizer::Trash.singleton_class.prepend(Locations)
+
+  # A system that has no Trash for any file.
+  module NoTrash
+    def self.put(_path)
+      raise FileOrganizer::Trash::Unavailable, "the disk it is on has no Trash"
+    end
+  end
+
+  def setup
+    super
+    @data_home = ENV["XDG_DATA_HOME"]
+    ENV["XDG_DATA_HOME"] = Dir.mktmpdir("file_organizer_trash", OrganizerTest::SCRATCH)
+    Locations.list = []
+  end
+
+  def teardown
+    Locations.list.each { |location| take_out(location) }
+    Locations.list = nil
+    FileUtils.remove_entry(ENV["XDG_DATA_HOME"])
+    ENV["XDG_DATA_HOME"] = @data_home
+    super
+  end
+
+  # Windows keeps what it knows about "$R123.txt" in "$I123.txt".
+  def take_out(location)
+    File.unlink(location)
+    record = File.basename(location).sub(/\A\$R/, "$I")
+    File.unlink(File.join(File.dirname(location), record)) if record.start_with?("$I")
+  rescue SystemCallError
+    nil
+  end
+
+  # What has gone to the Trash in this test, as [content, ...].
+  def trashed
+    Locations.list.map { |location| File.binread(location) }
+  end
+
+  def without_a_trash(&block)
+    FileOrganizer::Trash.stub(:system, NoTrash, &block)
   end
 end

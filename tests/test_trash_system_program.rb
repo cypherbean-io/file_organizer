@@ -42,7 +42,8 @@ class TestTrashSystemProgram < Minitest::Test
   def test_a_program_that_hangs_is_stopped
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
-    assert_includes failure("sleep 30", timeout: 1), "within 1 second"
+    _, complaints = capture_io { assert_includes failure("sleep 30", timeout: 1), "within 1 second" }
+    assert_empty complaints
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 10
   end
 end

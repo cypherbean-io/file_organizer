@@ -22,7 +22,8 @@ module FileOrganizer
       "r" => :rename, "rename" => :rename,
       "c" => :copy, "copy" => :copy,
       "m" => :move, "move" => :move,
-      "d" => :delete, "delete" => :delete,
+      "d" => :trash, "delete" => :trash,
+      "p" => :delete, "permanently delete" => :delete,
       "h" => :hash, "hash" => :hash,
       "n" => :next, "next" => :next,
       "q" => :quit, "quit" => :quit
@@ -30,7 +31,7 @@ module FileOrganizer
 
     # Actions that change something on disk — or, for :open, hand the file to
     # another program that might. Read-only mode refuses all of them.
-    MUTATING_ACTIONS = %i[open rename copy move delete].freeze
+    MUTATING_ACTIONS = %i[open rename copy move trash delete].freeze
 
     def initialize(argv)
       @mode = :general
@@ -232,6 +233,7 @@ module FileOrganizer
       when :rename then return rename_file(info)
       when :copy then copy_file(info)
       when :move then return if move_file(info)
+      when :trash then return if Actions.trash(info.path, dry_run: dry_run?).nil?
       when :delete then return if Actions.delete(info.path, dry_run: dry_run?).nil?
       when :hash then show_checksum(info)
       end
@@ -280,7 +282,7 @@ module FileOrganizer
     def mutating_menu_parts(info)
       parts = ["[r]ename"]
       parts.push("[c]opy", "[m]ove") if info.regular?
-      parts << "[d]elete"
+      parts.push("[d]elete", "[p]ermanently delete")
       parts
     end
 
