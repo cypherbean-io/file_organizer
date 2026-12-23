@@ -1784,6 +1784,21 @@ class TestGuiAppTrash < Minitest::Test
     refute_path_exists path("notes.txt")
   end
 
+  # Of several files, only what went out of the ordinary is told at the end.
+  def test_the_page_can_tell_that_something_was_left_behind
+    leaves = Module.new do
+      def self.put(path)
+        File.unlink(path)
+        raise FileOrganizer::Trash::Incomplete, "a second name for it stayed"
+      end
+    end
+    write("a.txt")
+    write("b.txt")
+
+    assert_equal [true, "ok"], Trash.stub(:system, leaves) { trash("a.txt") }.values_at("note", "status")
+    assert_equal [false, "ok"], trash("b.txt").values_at("note", "status")
+  end
+
   def trash_leaving(copies)
     json(post("/api/trash", { "id" => id("a.txt"), "copies" => copies }))
   end

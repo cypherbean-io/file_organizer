@@ -40,8 +40,9 @@ module FileOrganizer
     # already there. Both are set on the :ready result of a check. A copy or
     # move that went ahead (or, in a dry run, would have) says where to in
     # +target+ too. +folders+ are the folders that have to be created first,
-    # outermost first.
-    Result = Struct.new(:status, :path, :message, :target, :exists, :folders, keyword_init: true) do
+    # outermost first. +note+ is set if the message is worth reading although
+    # all went well.
+    Result = Struct.new(:status, :path, :message, :target, :exists, :folders, :note, keyword_init: true) do
       def ok?
         status == :ok
       end
@@ -153,7 +154,8 @@ module FileOrganizer
       Trash.put(path)
       success(nil, "Moved #{name} to the #{Trash.name}.")
     rescue Trash::Incomplete => e
-      success(nil, text("Moved ", name, " to the #{Trash.name}, but ", e.message, "."))
+      message = text("Moved ", name, " to the #{Trash.name}, but ", e.message, ".")
+      Result.new(status: :ok, message: message, note: true)
     rescue Trash::Unavailable => e
       message = text(name, " cannot go to the #{Trash.name}: ", e.message, ".")
       Result.new(status: :no_trash, path: path, message: message)

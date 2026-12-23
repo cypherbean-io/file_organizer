@@ -334,7 +334,8 @@ module FileOrganizer
           @session.taking_away(info) do
             next no_copy_stays if last_copy?(request, info)
 
-            report(Operations.trash(info.path, dry_run: @session.dry_run?), generation)
+            result = Operations.trash(info.path, dry_run: @session.dry_run?)
+            report(result, generation, "note" => result.note == true)
           end
         end
       end
