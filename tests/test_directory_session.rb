@@ -67,6 +67,7 @@ class TestDirectoryEntries < Minitest::Test
   end
 
   def test_skips_named_pipes
+    not_on :windows, because: "Windows has no named pipes"
     write("a.txt")
     File.mkfifo(path("pipe"))
     entries, = Directory.entries(@dir)
@@ -75,15 +76,18 @@ class TestDirectoryEntries < Minitest::Test
   end
 
   def test_sorts_case_insensitively_with_case_breaking_ties
-    %w[b.txt C.txt a.txt A.txt].each { |name| write(name) }
+    %w[b.txt C.txt a.txt].each { |name| write(name) }
     entries, = Directory.entries(@dir)
 
-    assert_equal %w[A.txt a.txt b.txt C.txt], entries.map(&:name)
+    assert_equal %w[a.txt b.txt C.txt], entries.map(&:name)
+    # Not every file system can hold both "a.txt" and "A.txt".
+    assert_equal %w[A.txt a.txt b.txt C.txt], Directory.sort_names(%w[b.txt C.txt a.txt A.txt])
   end
 
   # Regression: sorting called String#downcase on the raw name, which raises
   # ArgumentError for a name that is not valid UTF-8.
   def test_sorts_byte_wise_without_raising_on_invalid_utf8_names
+    not_on :windows, :mac, because: "names are always valid text there"
     write_invalid_utf8_name
     write("Bad.txt")
     write("apple.txt")
@@ -128,7 +132,7 @@ class TestDirectoryEntries < Minitest::Test
     write("image.png", PNG)
     write("script.sh", "#!/bin/sh\necho hi\n")
     File.symlink(path("a.txt"), path("link"))
-    File.mkfifo(path("pipe"))
+    File.mkfifo(path("pipe")) unless WINDOWS # which has none
 
     assert_equal 0, count_file_opens { Directory.entries(@dir) }
   end
@@ -250,7 +254,7 @@ class TestDirectoryGuarded < Minitest::Test
   end
 
   def test_a_symlink_to_a_guarded_directory_is_guarded
-    File.symlink("/etc", path("settings"))
+    File.symlink(SYSTEM_FOLDER, path("settings"))
     assert Directory.guarded?(path("settings"))
   end
 end
@@ -288,7 +292,16 @@ class TestGuiSessionFind < Minitest::Test
     assert_equal file, info.path
   end
 
+  # Windows would answer with the file "notes.txt".
+  def test_a_name_that_windows_takes_for_another_ones_reaches_no_file
+    write("notes.txt.")
+    id = session.id_for("notes.txt.")
+
+    assert_equal :missing, FileOrganizer::Operations.stub(:windows?, true) { session.lookup(id).error }
+  end
+
   def test_resolves_a_name_that_is_not_valid_utf8
+    not_on :windows, :mac, because: "names are always valid text there"
     name = write_invalid_utf8_name
     info = session.find(session.id_for(name))
 
@@ -324,7 +337,7 @@ class TestGuiSessionFind < Minitest::Test
   end
 
   def test_rejects_missing_files_and_pipes
-    File.mkfifo(path("pipe"))
+    File.mkfifo(path("pipe")) unless WINDOWS # which has none
     assert_nil session.find(session.id_for("missing.txt"))
     assert_nil session.find(session.id_for("pipe"))
   end
@@ -398,6 +411,7 @@ class TestGuiSessionListing < Minitest::Test
   end
 
   def test_lists_names_that_are_not_valid_utf8
+    not_on :windows, :mac, because: "names are always valid text there"
     write_invalid_utf8_name
     write("apple.txt")
 
@@ -591,16 +605,21 @@ class TestFileInfoSafety < Minitest::Test
     end
   end
 
-  def test_executables_are_not_openable
+  def test_files_with_the_executable_bit_are_not_openable
+    not_on :windows, because: "Windows has no permission bits"
     script = write("tool.txt", "plain text\n")
     File.chmod(0o755, script)
     refute FileInfo.new(script).openable?
+  end
+
+  def test_executables_are_not_openable
     refute FileInfo.new(write("binary.dat", "\x7FELF\x02\x01\x01".b + ("\x00".b * 32))).openable?
   end
 
   # Regression: an extension made of bytes that are not valid UTF-8 must not
   # make the mismatch check raise.
   def test_extension_mismatch_tolerates_invalid_utf8_in_the_extension
+    not_on :mac, because: "names are always valid text there"
     file = File.join(@dir, "photo.pn\xFFg".b)
     File.binwrite(file, "just some text\n")
     name = Dir.children(@dir).first
@@ -612,6 +631,7 @@ class TestFileInfoSafety < Minitest::Test
   end
 
   def test_extension_mismatch_still_works_for_an_invalid_utf8_base_name
+    not_on :mac, because: "names are always valid text there"
     File.binwrite(File.join(@dir, "bad\xFF.png".b), "just some text\n")
     info = FileInfo.new(File.join(@dir, Dir.children(@dir).first))
 

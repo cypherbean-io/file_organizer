@@ -27,8 +27,34 @@ module OrganizerTest
 
   attr_reader :output
 
+  # For a test about something that these systems (:windows, :mac) do not have
+  # at all, so that there is nothing to test. Not for anything that merely
+  # fails there.
+  def not_on(*systems, because:)
+    here = (:windows if WINDOWS) || (:mac if MAC)
+    skip "not on this system: #{because}" if systems.include?(here)
+  end
+
+  WINDOWS = RbConfig::CONFIG["host_os"].match?(/mswin|mingw|cygwin/i)
+  MAC = RbConfig::CONFIG["host_os"].match?(/darwin/i)
+
+  # macOS keeps its temporary folders below /private/var, which the program
+  # rightly takes for a system folder and asks about.
+  SCRATCH = MAC ? "/private/tmp" : Dir.tmpdir
+
+  SYSTEM_FOLDER = WINDOWS ? "C:/Windows" : "/etc"
+
+  # Something to have in a file name that would garble the screen, and what is
+  # to be shown for it. Windows allows no control characters in names, but it
+  # does allow the one that turns the direction of writing around.
+  GARBLING, GARBLING_SHOWN = WINDOWS ? ["\u202E", "\\u{202E}"] : ["\e[2J", "\\x1B[2J"]
+
+  # A character that turns text around, to disguise a name with. macOS drops
+  # the older one of the two from a path.
+  TURNING, TURNING_SHOWN = MAC ? ["\u2067", "\\u{2067}"] : ["\u202E", "\\u{202E}"]
+
   def setup
-    @dir = Dir.mktmpdir("file_organizer_test")
+    @dir = Dir.mktmpdir("file_organizer_test", SCRATCH)
   end
 
   def teardown
@@ -84,5 +110,66 @@ module OrganizerTest
     OrganizerTest::OpenCounter.count
   ensure
     OrganizerTest::OpenCounter.count = nil
+  end
+end
+
+# For tests that put files into the Trash: the real one of the system on
+# macOS and Windows, and on Linux one in a scratch folder. Whatever a test
+# puts there is taken out again.
+module TrashTest
+  include OrganizerTest
+
+  module Locations
+    class << self
+      attr_accessor :list
+    end
+
+    def put(path)
+      super.tap { |location| Locations.list&.push(location) }
+    end
+  end
+  FileOrganizer::Trash.singleton_class.prepend(Locations)
+
+  # A system that has no Trash for any file.
+  module NoTrash
+    def self.put(_path)
+      raise FileOrganizer::Trash::Unavailable, "the disk it is on has no Trash"
+    end
+  end
+
+  def setup
+    super
+    @data_home = ENV["XDG_DATA_HOME"]
+    ENV["XDG_DATA_HOME"] = @scratch_home = Dir.mktmpdir("file_organizer_trash", OrganizerTest::SCRATCH)
+    Locations.list = []
+  end
+
+  def teardown
+    Locations.list&.each { |location| take_out(location) }
+    Locations.list = nil
+    # Only ever the folder made above, whatever the variable says by now.
+    if @scratch_home
+      ENV["XDG_DATA_HOME"] = @data_home
+      FileUtils.remove_entry(@scratch_home)
+    end
+    super
+  end
+
+  # Windows keeps what it knows about "$R123.txt" in "$I123.txt".
+  def take_out(location)
+    File.unlink(location)
+    record = File.basename(location).sub(/\A\$R/, "$I")
+    File.unlink(File.join(File.dirname(location), record)) if record.start_with?("$I")
+  rescue SystemCallError
+    nil
+  end
+
+  # What has gone to the Trash in this test, as [content, ...].
+  def trashed
+    Locations.list.map { |location| File.binread(location) }
+  end
+
+  def without_a_trash(&block)
+    FileOrganizer::Trash.stub(:system, NoTrash, &block)
   end
 end

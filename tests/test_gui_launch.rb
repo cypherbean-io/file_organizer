@@ -13,21 +13,35 @@ class TestGuiLaunch < Minitest::Test
   URL = "http://127.0.0.1:4321/?t=secret-key_123"
 
   def test_the_browser_is_handed_a_private_page_not_the_address
+    launch_dir, handed = announced
+
+    refute_includes handed, "secret-key", "a command line is readable by every user"
+    assert_equal ".html", File.extname(handed)
+    assert_includes File.read(handed), URL
+    assert_equal launch_dir, File.dirname(handed)
+    assert_includes output, "Opening your browser"
+  ensure
+    FileUtils.remove_entry(launch_dir) if launch_dir && File.directory?(launch_dir)
+  end
+
+  def test_the_page_with_the_address_is_for_the_user_alone
+    not_on :windows, because: "Windows has no permission bits"
+    launch_dir, handed = announced
+
+    assert_equal 0o600, File.stat(handed).mode & 0o777
+    assert_equal 0o700, File.stat(launch_dir).mode & 0o777
+  ensure
+    FileUtils.remove_entry(launch_dir) if launch_dir && File.directory?(launch_dir)
+  end
+
+  # Returns the folder of the page that the browser is given, and the page.
+  def announced
     handed = nil
     session = Gui::Session.new(@dir)
     launch_dir = Viewer.stub(:open_in_browser, ->(page) { handed = page; true }) do
       answering { Gui.announce(session, URL, true) }
     end
-
-    refute_includes handed, "secret-key", "a command line is readable by every user"
-    assert_equal ".html", File.extname(handed)
-    assert_includes File.read(handed), URL
-    assert_equal 0o600, File.stat(handed).mode & 0o777
-    assert_equal 0o700, File.stat(launch_dir).mode & 0o777
-    assert_equal launch_dir, File.dirname(handed)
-    assert_includes output, "Opening your browser"
-  ensure
-    FileUtils.remove_entry(launch_dir) if launch_dir && File.directory?(launch_dir)
+    [launch_dir, handed]
   end
 
   # Regression: the server only started answering once the launcher returned,

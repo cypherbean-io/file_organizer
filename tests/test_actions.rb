@@ -78,6 +78,50 @@ class TestActionsRename < Minitest::Test
   end
 end
 
+class TestActionsTrash < Minitest::Test
+  include TrashTest
+
+  def test_a_y_is_enough
+    file = write("notes.txt", "keep me\n")
+    assert_nil answering("y") { Actions.trash(file) }
+
+    assert_equal ["keep me\n"], trashed
+    refute_path_exists file
+  end
+
+  def test_anything_else_leaves_the_file_alone
+    file = write("notes.txt")
+    ["", "n", "sure", nil].each do |answer|
+      assert_equal file, answering(*answer) { Actions.trash(file) }
+      assert_path_exists file
+    end
+    assert_empty trashed
+  end
+
+  def test_dry_run_reports_without_moving_anything
+    file = write("notes.txt")
+    assert_equal file, answering("y") { Actions.trash(file, dry_run: true) }
+
+    assert_includes output, "[dry run] would move"
+    assert_path_exists file
+  end
+
+  def test_without_a_trash_deleting_for_good_takes_the_whole_word_yes
+    file = write("notes.txt")
+    without_a_trash do
+      ["y", ""].each do |answer|
+        assert_equal file, answering("y", answer) { Actions.trash(file) }
+        assert_path_exists file
+      end
+      assert_nil answering("y", "yes") { Actions.trash(file) }
+    end
+
+    assert_includes output, "has no Trash"
+    assert_includes output, "Permanently delete notes.txt? Type 'yes' to confirm:"
+    refute_path_exists file
+  end
+end
+
 class TestActionsDelete < Minitest::Test
   include OrganizerTest
 
@@ -158,6 +202,7 @@ class TestActionsTransfer < Minitest::Test
 
   def test_copies_content_permissions_and_timestamp
     File.chmod(0o640, @source)
+    mode = File.stat(@source).mode & 0o777 # not 0o640 on Windows, which only knows read-only
     stamp = Time.now - 7200
     File.utime(stamp, stamp, @source)
 
@@ -165,7 +210,7 @@ class TestActionsTransfer < Minitest::Test
     copy = File.join(@destination, "report.txt")
 
     assert_equal "payload\n", File.read(copy)
-    assert_equal 0o640, File.stat(copy).mode & 0o777
+    assert_equal mode, File.stat(copy).mode & 0o777
     assert_equal stamp.to_i, File.mtime(copy).to_i
     assert_path_exists @source
   end
@@ -270,10 +315,10 @@ class TestActionsNewFolder < Minitest::Test
 
   # A format character is allowed in a name, but not to act on the terminal.
   def test_new_folder_names_are_shown_escaped
-    answering(path("a\u202Eb/c"), "") { Actions.copy(@source) }
+    answering(path("a#{TURNING}b/c"), "") { Actions.copy(@source) }
 
-    refute_includes output, "\u202E"
-    assert_includes output, "a\\u{202E}b/c"
+    refute_includes output, TURNING
+    assert_includes output, "a#{TURNING_SHOWN}b/c"
   end
 end
 
@@ -361,11 +406,11 @@ class TestActionsRecentFolders < Minitest::Test
   end
 
   def test_recent_folders_are_shown_escaped
-    @recent.add(mkdir("evil\e[2J"))
+    @recent.add(mkdir("evil#{GARBLING}"))
     copy("")
 
-    refute_includes output, "\e"
-    assert_includes output, "evil\\x1B[2J"
+    refute_includes output, GARBLING
+    assert_includes output, "evil#{GARBLING_SHOWN}"
   end
 end
 

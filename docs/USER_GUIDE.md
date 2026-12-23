@@ -168,7 +168,7 @@ ruby bin/file_organizer [options] [DIRECTORY]
 | Option | What it does |
 | --- | --- |
 | `-m`, `--mode MODE` | `general` (default), `photo`, or `audio` — see [modes](#4-choosing-a-mode-general-photo-audio) |
-| `--read-only` | Look only. Rename, copy, move, delete, and open are all switched off |
+| `--read-only` | Look only. Rename, copy, move, delete (to the Trash or for good), and open are all switched off |
 | `--dry-run` | Everything behaves normally, but each action only *reports* what it would have done |
 | `-g`, `--gui` | Use the browser interface |
 | `-p`, `--port PORT` | Browser interface: the port to listen on (default: any free port) |
@@ -259,7 +259,7 @@ File Organizer says how many files it found, then shows them one at a time:
   Permissions:           -rw-r--r-- (644)
   ...
 
-  [o]pen  [v]iew  [r]ename  [c]opy  [m]ove  [d]elete  [h]ash  [n]ext  [q]uit
+  [o]pen  [v]iew  [r]ename  [c]opy  [m]ove  [d]elete  [p]ermanently delete  [h]ash  [n]ext  [q]uit
   Choice [n]:
 ```
 
@@ -272,7 +272,8 @@ Type a letter (or the whole word) and press Enter:
 | `r` | **Rename** | Asks for a new name (same folder), then asks you to confirm |
 | `c` | **Copy** | Asks for a destination folder, then asks you to confirm |
 | `m` | **Move** | Asks for a destination folder, then asks you to confirm; moves on to the next file afterwards |
-| `d` | **Delete** | Asks you to type `yes`; moves on to the next file afterwards |
+| `d` | **Delete** | Asks you to confirm, then moves the file to the Trash (the Recycle Bin on Windows); moves on to the next file afterwards |
+| `p` | **Permanently delete** | Asks you to type `yes`, then deletes the file for good; moves on to the next file afterwards |
 | `h` | **Hash** | Shows the file's SHA-256 checksum (handy for spotting duplicates or verifying downloads) |
 | `n` or Enter | **Next** | Leaves this file as it is and shows the next one |
 | `q` | **Quit** | Stops the session (Ctrl-C and Ctrl-D also stop) |
@@ -282,7 +283,7 @@ Things to know:
 - **Only the actions that make sense are offered.** View appears only for
   text files; copy, move, and hash only for regular files; open never
   appears for programs, scripts, or launcher files.
-- **Keys must match exactly.** `d` or `delete` deletes, but something like
+- **Keys must match exactly.** `d` or `delete` moves the file to the Trash, but something like
   `done` is rejected as "Unrecognized option" instead of being taken as `d`.
   A typo can't trigger the wrong action.
 - **Destination folders** can be typed as a full path (`/home/you/Taxes`),
@@ -344,8 +345,8 @@ while you work — closing it stops the program.
   the page; use **Open** instead.)
 - **Details** — the same information as the terminal, plus photo or audio
   details, and a SHA-256 checksum on request.
-- **Actions** — Open, Rename, Copy, Move, and Delete buttons for the selected
-  file. Each opens a dialog with the same confirmations as the terminal. If
+- **Actions** — Open, Rename, Copy, Move, **Move to Trash**, and **Delete
+  permanently** buttons for the selected file. Each opens a dialog with the same confirmations as the terminal. If
   the folder you copy or move to doesn't exist yet, a second dialog lists what
   would be created and asks first. Folders you used before, marked with a
   clock, come first among the one-click choices until you quit.
@@ -375,8 +376,8 @@ Good to know:
   stay selected. To replace one, clear the selection and move it on its own.
 - **Stop** (or `Esc`) ends it after the current file. Files that were already
   moved stay moved.
-- Open, Rename, Checksum and Delete work on one file at a time, so they are
-  switched off until you clear the selection.
+- Open, Rename, Checksum, Move to Trash and Delete permanently work on one file
+  at a time, so they are switched off until you clear the selection.
 - Symbolic links can't be copied or moved, so they have no box. With
   `--read-only` there are no boxes at all. Opening another folder clears the
   selection.
@@ -428,7 +429,8 @@ Press `?` on the page at any time to see these.
 | `r` | Rename |
 | `c` | Copy to another folder (every selected file, if there are any) |
 | `m` | Move to another folder (every selected file, if there are any) |
-| `d` | Delete (needs a typed confirmation) |
+| `d` | Move to the Trash |
+| `p` | Delete permanently (needs a typed confirmation) |
 | `x` | Select or unselect this file |
 | `a` | Select every file shown (among duplicates, the extra copies) |
 | `h` | SHA-256 checksum |
@@ -464,16 +466,22 @@ These rules apply in both interfaces.
 | Rename, copy, move | Answer `y`. The default is **No** — Enter, any other answer, or closing the input all cancel. |
 | Create a folder to copy or move into | Answer `y`, after being shown every folder that would be created. In the browser, click **Create and copy** or **Create and move**. |
 | Copy or move several files (browser) | Click **Copy** or **Move** once for all of them, after being shown the list. New folders are asked about once. Files are never replaced this way. |
-| Delete | Type the whole word **`yes`**. Anything else cancels. |
+| Move to the Trash | Answer `y`; the default is **No**. In the browser, click **Move to Trash**; pressing Enter alone cancels. |
+| Delete permanently | Type the whole word **`yes`**. Anything else cancels. |
 | Overwrite an existing file at the destination | Type **`yes`**, after being told which file would be replaced. |
 | Open a file whose extension doesn't match its content | Type **`yes`** (your system picks the app from the extension, so a disguised file could open in the wrong program). |
 | Review your home folder or a system folder (`/`, `/etc`, `/usr`, `/System`, `C:/Windows`, …) | Type **`yes`**. Not needed with `--read-only`. |
 
 Other protections, always on:
 
-- **Deletes are permanent.** Deleted files do *not* go to the Trash or
-  Recycle Bin. If you're unsure, move the file to a "to delete" folder
-  instead.
+- **Deleted files go to the Trash** (the Recycle Bin on Windows). You can take
+  them out again there until it is emptied. On a Mac, "Put Back" may be missing
+  for them; drag the file out of the Trash instead.
+- **Where there is no Trash, nothing is deleted.** Most network folders and some
+  USB sticks have none, and Windows has a limit on how big a file can be. The
+  file then stays where it is, and you're told why. You can still delete it for
+  good by typing `yes`.
+- **Only "Delete permanently" can't be undone.**
 - **No silent overwrites.** A rename never replaces another file; if the new
   name is taken, the rename is refused. Copying or moving onto an existing
   file needs a typed `yes`, and is refused outright if the name belongs to a
@@ -499,7 +507,8 @@ Other protections, always on:
 
 Two options let you explore without risk.
 
-**`--read-only`** — inspect only. Rename, copy, move, delete, *and* open are
+**`--read-only`** — inspect only. Rename, copy, move, delete (to the Trash or
+for good), *and* open are
 all switched off (opening is included because another program could change
 the file). You can still browse, preview, and compute checksums.
 
@@ -584,6 +593,10 @@ ruby bin/file_organizer --read-only --gui /some/shared/folder
 | Asked to type `yes` before starting | You pointed it at your home folder or a system folder. Type `yes` if that's really what you want, or pick a more specific folder, or add `--read-only`. |
 | "Could not open the file (no system opener available)" | On Linux, install `xdg-utils`. Or use View (`v`) for text files, or the browser interface's preview. |
 | "Move failed: … copied to …, but the original could not be removed" | You moved the file to another disk, but it can't be deleted from its old folder, or the other disk reported a problem. Your original is still there; check the copy before deleting it yourself. |
+| "… cannot go to the Trash: …" | There is no Trash for that file; the message says why. The file is still in its place. Move it to another disk, or type `yes` to delete it for good. |
+| "Could not move … to the Recycle Bin: another program is using it" | Close the program that has the file open and try again. |
+| A file called `.file_organizer-….keep` turned up (Windows) | The program was interrupted while moving a file to the Recycle Bin. It is that file, kept safe. If the file isn't in its folder or in the Recycle Bin, rename this one back; otherwise you can delete it. |
+| A file is missing from the list (Windows) | If its name ends with a dot or a space, Windows can't tell it from a file without one, so the app leaves it alone. Rename it with the program that made it, for example in WSL. |
 | Open isn't offered for a file | It's a program, script, or launcher file, which File Organizer never opens, or you're in `--read-only` mode. |
 | The browser didn't open | Copy the **Address** line from the terminal into your browser, including the `?t=…` part. |
 | The page says "Not authorized" | The address is from an earlier run (each run gets a new key), or the `?t=…` part is missing. Use the address the terminal printed this time. |

@@ -128,6 +128,7 @@ class TestDuplicates < Minitest::Test
   end
 
   def test_names_that_are_not_valid_text_are_no_obstacle
+    not_on :windows, :mac, because: "names are always valid text there"
     names = ["caf\xE9.txt".b, "caf\xE9s.txt".b]
     names.each { |name| file(name) }
 

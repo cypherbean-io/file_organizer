@@ -11,19 +11,27 @@ module FileOrganizer
   # swapped in behind it. O_NONBLOCK keeps a named pipe from parking the
   # process forever in open(2) if one appears at that path, and the fstat
   # after opening refuses it before a read could park it instead.
+  #
+  # Windows has neither flag. What Ruby calls O_NONBLOCK there has the value
+  # of O_WRONLY, and a file opened with it cannot be read at all. In place of
+  # O_NOFOLLOW, the file that was opened is compared with the entry at that
+  # path itself, before anything is read from it.
   module SafeFile
     NOFOLLOW = defined?(File::NOFOLLOW) ? File::NOFOLLOW : 0
-    FLAGS = File::RDONLY | NOFOLLOW |
-            (defined?(File::NONBLOCK) ? File::NONBLOCK : 0) |
-            (defined?(File::BINARY) ? File::BINARY : 0)
+    ACCESS_MODES = File::RDONLY | File::WRONLY | File::RDWR
+    NONBLOCK = defined?(File::NONBLOCK) && (File::NONBLOCK & ACCESS_MODES).zero? ? File::NONBLOCK : 0
+    FLAGS = File::RDONLY | NOFOLLOW | NONBLOCK | (defined?(File::BINARY) ? File::BINARY : 0)
 
     module_function
 
     def open(path)
       io = File.open(path, FLAGS)
-      unless io.stat.file?
+      begin
+        raise Errno::EINVAL, "not a regular file: #{path}" unless io.stat.file?
+        raise Errno::ELOOP, path if NOFOLLOW.zero? && followed_link?(io, path)
+      rescue SystemCallError
         io.close
-        raise Errno::EINVAL, "not a regular file: #{path}"
+        raise
       end
       io.binmode
       return io unless block_given?
@@ -33,6 +41,13 @@ module FileOrganizer
       ensure
         io.close
       end
+    end
+
+    # Whether +io+, opened from +path+, is some other file than the entry at
+    # +path+ itself: what a link there points to, or what was there before.
+    def followed_link?(io, path)
+      entry = File.lstat(path)
+      entry.symlink? || entry.ino != io.stat.ino
     end
 
     # Reads at most +length+ bytes; returns nil at end of file.

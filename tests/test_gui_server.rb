@@ -602,18 +602,22 @@ class TestGuiServerStreaming < Minitest::Test
   end
 
   # The head and the file go out in separate writes, so without TCP_NODELAY
-  # the file would wait for the client's delayed ACK of the head.
+  # the file would wait for the client's delayed ACK of the head. Timed from
+  # the head on: how soon the server notices a request is another matter, and
+  # takes longer on Windows.
   def test_streamed_responses_on_a_reused_connection_are_not_held_back
     file = write("clip.bin", "x" * 1000)
     serve_file(file, offset: 0, length: 1000, total: 1000)
     socket = connect
-    started = now
-    20.times do
+    held_back = 20.times.sum do
       socket.write(request("GET", "/media"))
+      IO.select([socket], nil, nil, 5)
+      started = now
       assert_equal 1000, read_reply(socket).body.bytesize
+      now - started
     end
 
-    assert_operator now - started, :<, 0.5
+    assert_operator held_back, :<, 0.5
   end
 
   def test_streams_an_empty_file

@@ -42,8 +42,12 @@ module FileOrganizer
     #
     # One lstat per entry: no file's content is read until something asks for
     # it.
+    #
+    # A name that Windows takes for another file's is left out there: all that
+    # could be shown or done would be about that other file.
     def entries(directory, limit: nil)
       names, truncated = children(directory, limit: limit)
+      names = names.reject { |name| Operations.mistakable?(name) }
       infos = sort_names(names).filter_map do |name|
         info = FileInfo.new(File.join(directory, name))
         info if info.regular? || info.symlink?

@@ -16,9 +16,10 @@ class TestCLIMenuParsing < Minitest::Test
   end
 
   def test_single_letters_and_full_words_select_actions
-    assert_equal :delete, normalize("d")
-    assert_equal :delete, normalize("delete")
-    assert_equal :delete, normalize("DELETE")
+    assert_equal :trash, normalize("d")
+    assert_equal :trash, normalize("delete")
+    assert_equal :trash, normalize("DELETE")
+    assert_equal :delete, normalize("p")
     assert_equal :move, normalize("m")
     assert_equal :quit, normalize("q")
   end
@@ -53,6 +54,7 @@ class TestOpenGuards < Minitest::Test
   end
 
   def test_files_with_the_executable_bit_cannot_be_opened
+    not_on :windows, because: "Windows has no permission bits"
     file = write("run.txt", "hello\n")
     File.chmod(0o755, file)
     refute FileInfo.new(file).openable?
@@ -113,7 +115,7 @@ class TestCLIReadOnlyMode < Minitest::Test
 
   def test_mutating_actions_are_refused
     cli = CLI.new(["--read-only", @dir])
-    %i[open rename copy move delete].each do |action|
+    %i[open rename copy move trash delete].each do |action|
       refute answering { cli.send(:permitted?, action) }
     end
     assert answering { cli.send(:permitted?, :view) }
@@ -151,9 +153,17 @@ class TestCLISession < Minitest::Test
 
   def test_dry_run_reports_a_delete_without_performing_it
     file = write("keep.txt")
-    answering("d", "yes", "q") { CLI.new(["--dry-run", @dir]).run }
+    answering("p", "yes", "q") { CLI.new(["--dry-run", @dir]).run }
 
     assert_includes output, "[dry run] would delete"
+    assert_path_exists file
+  end
+
+  def test_dry_run_reports_a_move_to_the_trash_without_performing_it
+    file = write("keep.txt")
+    answering("d", "y", "q") { CLI.new(["--dry-run", @dir]).run }
+
+    assert_includes output, "[dry run] would move"
     assert_path_exists file
   end
 
@@ -243,6 +253,7 @@ class TestChecksum < Minitest::Test
   # A named pipe swapped in after the lstat used to park the reader forever
   # once some process held it open; it is now refused on sight.
   def test_refuses_anything_but_a_regular_file
+    not_on :windows, because: "Windows has no named pipes"
     File.mkfifo(path("pipe"))
     writer = File.open(path("pipe"), File::RDWR)
     error = assert_raises(SystemCallError) { SafeFile.read(path("pipe"), 16) }
@@ -257,11 +268,11 @@ end
 class TestCLIErrorMessages < Minitest::Test
   include OrganizerTest
 
-  HOSTILE = "a\e]0;PWNED\a.txt"
+  HOSTILE = "a#{OrganizerTest::GARBLING}.txt"
 
   def assert_escaped(text)
-    refute_includes text, "\e"
-    assert_includes text, "\\x1B"
+    refute_includes text, GARBLING
+    assert_includes text, GARBLING_SHOWN
   end
 
   def test_a_failed_checksum_shows_the_name_escaped
@@ -286,8 +297,8 @@ class TestCLIErrorMessages < Minitest::Test
 
   # The new name cannot hold control characters, but the folder's can.
   def test_a_file_lost_right_after_its_rename_shows_the_path_escaped
-    info = FileInfo.new(write("dir\e[31m/before.txt"))
-    renamed = path("dir\e[31m/after.txt")
+    info = FileInfo.new(write("dir#{GARBLING}/before.txt"))
+    renamed = path("dir#{GARBLING}/after.txt")
     unlink = File.method(:unlink)
     answering("after.txt", "y") do
       File.stub(:unlink, ->(name) { unlink.call(name) && unlink.call(renamed) }) do
@@ -301,7 +312,7 @@ class TestCLIErrorMessages < Minitest::Test
 
   # What a "*" in a folder with a hostile file name turns into.
   def test_a_rejected_option_is_shown_escaped
-    _, err = capture_io { assert_raises(SystemExit) { CLI.new(["--x\e]0;PWNED\a"]) } }
+    _, err = capture_io { assert_raises(SystemExit) { CLI.new(["--x#{GARBLING}"]) } }
 
     assert_includes err, "invalid option"
     assert_escaped err
@@ -407,6 +418,7 @@ class TestCLIDirectoryArgument < Minitest::Test
 
   # The filesystem allows a name that is not valid UTF-8, and so must we.
   def test_a_folder_name_that_is_not_valid_utf8_can_be_reviewed
+    not_on :mac, because: "names are always valid text there"
     folder = path("caf\xE9")
     Dir.mkdir(folder)
     File.write(File.join(folder, "a.txt"), "hello\n")
