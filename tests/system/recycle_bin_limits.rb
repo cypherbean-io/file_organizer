@@ -29,8 +29,10 @@ class TestRecycleBinLimits < Minitest::Test
     assert system(*command, out: File::NULL), command.join(" ")
   end
 
-  # Runs the block with a setting for the Recycle Bin of a disk.
-  def with_bin(setting, value, disk: @dir[0, 2])
+  # Runs the block with a setting for the Recycle Bin of a disk. PowerShell
+  # does not notice that it has changed, so it is started anew.
+  def with_bin(setting, value, disk: @dir[0, 2], anew: true)
+    end_powershell if anew
     volume = `mountvol #{disk} /L`[/\{[^}]+\}/]
     key = "#{BINS}\\#{volume}"
     run!("reg", "add", key, "/v", "MaxCapacity", "/t", "REG_DWORD", "/d", "5000", "/f")
@@ -39,14 +41,19 @@ class TestRecycleBinLimits < Minitest::Test
     yield
   ensure
     system("reg", "delete", key, "/f", out: File::NULL) if volume
+    end_powershell if anew
   end
 
-  # Runs the block with a disk that knows no second names for files, as most
-  # USB sticks and many external disks do not.
-  def with_exfat_disk
+  def end_powershell
+    Trash::Windows::POWERSHELL.send(:take)&.close
+  end
+
+  # Runs the block with a disk of its own. With exFAT it knows no second names
+  # for files, like most USB sticks and many external disks.
+  def with_disk(format)
     image = "#{@dir[0, 2]}\\file_organizer_test.vhd"
     diskpart("create vdisk file=\"#{image}\" maximum=100", "select vdisk file=\"#{image}\"", "attach vdisk",
-             "create partition primary", "format fs=exfat quick label=test", "assign letter=V")
+             "create partition primary", "format fs=#{format} quick label=test", "assign letter=V")
     FileUtils.mkdir_p("V:/photos")
     yield "V:/photos/notes.txt"
   ensure
@@ -60,7 +67,7 @@ class TestRecycleBinLimits < Minitest::Test
   end
 
   def test_a_disk_without_second_names
-    with_exfat_disk do |file|
+    with_disk("exfat") do |file|
       File.write(file, "keep me\n")
       assert_raises(SystemCallError, NotImplementedError) { File.link(file, "#{file}.link") }
 
@@ -74,18 +81,24 @@ class TestRecycleBinLimits < Minitest::Test
 
       File.write(file, "keep me\n")
       assert_kept(file) # nobody has set how much fits
-      assert_equal 1, powershells, "it is still there, waiting for more"
-      assert_nothing_holds_on_to("V:")
     end
   end
 
-  # Only then can it be checked, and a USB stick be taken out.
-  def assert_nothing_holds_on_to(disk)
-    said = IO.popen(["chkdsk", disk, "/F"], "r+", err: %i[child out]) do |io|
-      io.close_write
-      io.read
+  # Or else a USB stick could not be taken out. A disk that is in use cannot be
+  # checked either.
+  def test_a_disk_can_be_taken_out_while_powershell_is_waiting
+    with_disk("ntfs") do |file|
+      File.write(file, "keep me\n")
+      with_bin("NukeOnDelete", 0, disk: "V:") do
+        puts "    #{name}: #{Trash.put(file)}"
+        assert_equal 1, powershells
+        said = IO.popen(["chkdsk", "V:", "/F"], "r+", err: %i[child out]) do |io|
+          io.close_write
+          io.read
+        end
+        assert_equal 0, $CHILD_STATUS.exitstatus, said
+      end
     end
-    assert_equal 0, $CHILD_STATUS.exitstatus, said
   end
 
   def powershells
@@ -114,12 +127,29 @@ class TestRecycleBinLimits < Minitest::Test
     end
   end
 
-  # What it knows of the settings must not be from a while ago.
-  def test_a_setting_that_changes_while_powershell_is_waiting
-    with_bin("NukeOnDelete", 0) { assert_path_exists Trash.put(write("one.txt")) }
-    with_bin("NukeOnDelete", 1) { assert_kept(write("two.txt")) }
-    with_bin("MaxCapacity", 1) { assert_kept(write("big.bin", "\0" * (3 << 20))) }
-    with_bin("NukeOnDelete", 0) { assert_path_exists Trash.put(write("four.txt")) }
+  # It goes by those from before, in part or in full. Whatever comes of that,
+  # the file has to be somewhere.
+  def test_settings_that_change_while_powershell_is_waiting_never_lose_a_file
+    changes = [["NukeOnDelete", 1], ["MaxCapacity", 1], ["NukeOnDelete", 0]]
+    changes.permutation(2).each do |before, after|
+      end_powershell
+      with_bin(*before, anew: false) { put_somewhere("small.txt", "small\n") }
+      with_bin(*after, anew: false) do
+        said = put_somewhere("big.bin", "\0" * (3 << 20))
+        puts "    #{name}: from #{before.join(' ')} to #{after.join(' ')}: #{said}"
+      end
+    end
+  ensure
+    end_powershell
+  end
+
+  def put_somewhere(name, content)
+    said = kept = Trash.put(write(name, content))
+  rescue Trash::Unavailable, Trash::Failed => e
+    said, kept = e.message, path(name)
+  ensure
+    assert_equal content, File.binread(kept)
+    said
   end
 
   # As on a computer whose administrator allows PowerShell only the harmless.

@@ -69,6 +69,21 @@ class TestTrashStandby < Minitest::Test
     assert_equal 2, @made.size
   end
 
+  def test_a_new_one_is_only_there_for_whoever_wanted_it_new
+    standby = standby()
+    standby.lend { nil }
+    standby.lend(anew: true) { |program| refute program.closed }
+
+    assert_equal [nil, true], @made.map(&:closed)
+    standby.lend { nil }
+    assert_equal 2, @made.size
+  end
+
+  def test_a_new_one_is_ended_whatever_happens
+    assert_raises(ArgumentError) { standby.lend(anew: true) { raise ArgumentError } }
+    assert_equal [true], @made.map(&:closed)
+  end
+
   def test_it_is_ended_after_a_while_without_a_question
     with_constant(Standby, :REST_SECONDS, 0.3) do
       standby = standby()
