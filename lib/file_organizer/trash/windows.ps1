@@ -26,6 +26,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 namespace FileOrganizer
 {
@@ -129,6 +130,29 @@ namespace FileOrganizer
         public int ResumeTimer() { return Ok; }
     }
 
+    public static class Input
+    {
+        [DllImport("kernel32.dll")]
+        static extern IntPtr GetStdHandle(int which);
+
+        [DllImport("kernel32.dll")]
+        static extern bool PeekNamedPipe(IntPtr pipe, IntPtr buffer, int size, IntPtr read, out uint available, IntPtr left);
+
+        // Waits until there is something to read, and returns false if there never will be. Just
+        // reading does not do: on the kind of pipe that Ruby makes, a read that has to wait never
+        // returns, not even when the other end is closed.
+        public static bool Arrives()
+        {
+            uint available;
+            while (PeekNamedPipe(GetStdHandle(-10), IntPtr.Zero, 0, IntPtr.Zero, out available, IntPtr.Zero))
+            {
+                if (available > 0) return true;
+                Thread.Sleep(10);
+            }
+            return false;
+        }
+    }
+
     public static class RecycleBin
     {
         // FOF_SILENT, FOF_NOCONFIRMATION, FOF_ALLOWUNDO, FOF_NOCONFIRMMKDIR and FOF_NOERRORUI, then
@@ -198,8 +222,6 @@ function Fits($path) {
 $InUse = 0x80270027 # COPYENGINE_E_SHARING_VIOLATION_SRC
 
 function Recycle($question) {
-    if (-not $reachable) { return @{ unavailable = 'this computer does not let PowerShell reach it' } }
-
     $path = $question.path
     if ($question.mustFit -and -not (Fits $path)) {
         return @{ unavailable = 'it may be too big for the Recycle Bin, and Windows would then delete it' }
@@ -217,15 +239,12 @@ function Recycle($question) {
     return @{ message = 'Windows stopped without giving a reason' }
 }
 
-try {
-    Add-Type -TypeDefinition $source
-    $reachable = $true
-}
-catch { $reachable = $false }
+try { Add-Type -TypeDefinition $source }
+catch { Answer @{ unavailable = 'this computer does not let PowerShell reach it' }; return }
 
 $reader = New-Object IO.StreamReader([Console]::OpenStandardInput(), (New-Object Text.UTF8Encoding($false)))
-while ($null -ne ($line = $reader.ReadLine())) {
-    try { $answer = Recycle ($line | ConvertFrom-Json) }
+while ([FileOrganizer.Input]::Arrives()) {
+    try { $answer = Recycle ($reader.ReadLine() | ConvertFrom-Json) }
     catch { $answer = @{ message = $_.Exception.GetBaseException().Message } }
     $answer.more = $true
     Answer $answer
