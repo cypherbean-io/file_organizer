@@ -52,4 +52,42 @@ class TestSafeFile < Minitest::Test
 
     File.open(file) { |io| refute SafeFile.followed_link?(io, file) }
   end
+
+  def same?(one, other, **options)
+    SafeFile.same_content?(write("one.bin", one), write("other.bin", other), **options)
+  end
+
+  def test_files_with_the_same_bytes_have_the_same_content
+    large = Random.new(1).bytes((2 << 20) + 5)
+
+    assert_equal true, same?(large, large)
+    assert_equal true, same?("", "")
+  end
+
+  def test_a_single_byte_makes_a_difference_wherever_it_is
+    large = Random.new(1).bytes((2 << 20) + 5)
+    [0, 1 << 20, large.bytesize - 1].each do |place|
+      other = large.dup
+      other.setbyte(place, large.getbyte(place) ^ 1)
+
+      assert_equal false, same?(large, other), "byte #{place}"
+    end
+  end
+
+  def test_a_file_that_goes_on_after_the_end_of_the_other_differs
+    large = "x" * (1 << 20)
+
+    assert_equal false, same?(large, "#{large}x")
+    assert_equal false, same?("#{large}x", large)
+  end
+
+  def test_a_comparison_that_is_stopped_has_no_result
+    assert_nil same?("x", "x", stop: -> { true })
+  end
+
+  def test_what_a_link_points_to_is_not_compared
+    File.symlink(write("real.txt", "same"), path("link.txt"))
+
+    assert_raises(SystemCallError) { SafeFile.same_content?(path("real.txt"), path("link.txt")) }
+  end
 end

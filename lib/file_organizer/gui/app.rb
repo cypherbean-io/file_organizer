@@ -286,9 +286,6 @@ module FileOrganizer
       # the page. Folders that are not there are only created for a request
       # that names them; until then the answer says which they are.
       #
-      # A file selected because it is an extra copy comes with the ids of the
-      # +copies+ that stay behind. If none of them is there any more, this is
-      # the last one, and nobody has agreed to moving that.
       def transfer(request, operation)
         with_file(request) do |info, generation|
           next transfer_file(request, operation, info, generation) if operation == :copy
@@ -298,7 +295,7 @@ module FileOrganizer
       end
 
       def transfer_file(request, operation, info, generation)
-        return no_copy_stays if request.json.key?("copies") && !@session.copy_stays?(info, request.json["copies"])
+        return no_copy_stays if last_copy?(request, info)
 
         destination = request.string("destination").to_s
         return failure("A destination folder is required.") if destination.empty?
@@ -334,9 +331,20 @@ module FileOrganizer
       # page then offers to delete it for good, in a request of its own.
       def trash(request)
         with_file(request) do |info, generation|
-          result = @session.taking_away(info) { Operations.trash(info.path, dry_run: @session.dry_run?) }
-          report(result, generation)
+          @session.taking_away(info) do
+            next no_copy_stays if last_copy?(request, info)
+
+            report(Operations.trash(info.path, dry_run: @session.dry_run?), generation)
+          end
         end
+      end
+
+      # A file selected because it is an extra copy comes with the ids of the
+      # +copies+ that stay behind. If none of them is there any more, this is
+      # the last one, and nobody has agreed to moving that. To be asked inside
+      # +taking_away+.
+      def last_copy?(request, info)
+        request.json.key?("copies") && !@session.copy_stays?(info, request.json["copies"])
       end
 
       # The typed confirmation is enforced here, not only in the page: nothing

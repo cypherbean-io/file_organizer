@@ -1666,6 +1666,61 @@ class TestGuiAppDuplicates < Minitest::Test
     refute_path_exists path("new")
   end
 
+  # Whatever the program remembers of them, the bytes decide.
+  def test_files_taken_for_copies_by_mistake_both_stay
+    write("a.txt", "same\n")
+    write("b.txt", "else\n")
+    FileUtils.mkdir_p(path("out"))
+    SafeFile.stub(:sha256, "5a" * 32) { check("a.txt", "b.txt") }
+    assert_equal([%w[a.txt b.txt]], duplicates["groups"].map { |group| names(group) })
+
+    assert_equal "alone", move_leaving([id("b.txt")])["status"]
+    assert_path_exists path("a.txt")
+    assert_empty duplicates["groups"], "they are not called copies again"
+    assert_equal(%w[a.txt b.txt], duplicates["pending"].map { |file| file["name"] })
+  end
+
+  # Comparing large files takes a while.
+  def while_they_are_compared(&meanwhile)
+    compare = SafeFile.method(:same_content?)
+    late = ->(*files, **options) { compare.call(*files, **options).tap(&meanwhile) }
+    SafeFile.stub(:same_content?, late) { move_leaving([id("b.txt")])["status"] }
+  end
+
+  def test_a_copy_that_is_written_to_while_it_is_compared_does_not_count
+    %w[a.txt b.txt].each do |name|
+      two_copies
+      assert_equal "alone", while_they_are_compared { write(name, "changed\n") }, name
+    end
+    assert_path_exists path("a.txt")
+  end
+
+  def test_a_copy_that_leaves_while_it_is_compared_does_not_stay
+    two_copies
+    assert_equal "alone", while_they_are_compared { File.delete(path("b.txt")) }
+
+    two_copies
+    other = session.find(id("b.txt"))
+    session.instance_variable_get(:@leaving).then do |leaving|
+      assert_equal "alone", while_they_are_compared { leaving[other.path] += 1 }
+    end
+  end
+
+  def test_a_comparison_ends_when_the_program_stops
+    two_copies
+    session.stop!
+
+    assert_equal "alone", move_leaving([id("b.txt")])["status"]
+    assert_path_exists path("a.txt")
+  end
+
+  def test_a_copy_that_cannot_be_read_does_not_count
+    two_copies
+    SafeFile.stub(:same_content?, ->(*, **) { raise IOError, "disk" }) do
+      assert_equal "alone", move_leaving([id("b.txt")])["status"]
+    end
+  end
+
   # A large file on its way to another disk is still in the folder for a while.
   def test_a_copy_that_is_leaving_itself_does_not_stay
     two_copies
@@ -1727,6 +1782,38 @@ class TestGuiAppTrash < Minitest::Test
     assert_nil result["id"]
     assert_equal ["keep me\n"], trashed
     refute_path_exists path("notes.txt")
+  end
+
+  def trash_leaving(copies)
+    json(post("/api/trash", { "id" => id("a.txt"), "copies" => copies }))
+  end
+
+  def test_an_extra_copy_only_goes_while_the_other_one_is_there
+    %w[a.txt b.txt].each do |name|
+      write(name, "same\n")
+      get("/api/hash?id=#{id(name)}")
+    end
+    assert_equal "alone", trash_leaving([])["status"]
+    assert_equal "alone", trash_leaving([id("gone.txt")])["status"]
+    assert_path_exists path("a.txt")
+
+    assert_equal "ok", trash_leaving([id("b.txt")])["status"]
+    assert_equal ["b.txt"], Dir.children(@dir)
+  end
+
+  def test_two_copies_sent_to_the_trash_at_once_do_not_rely_on_each_other
+    20.times do
+      %w[a.txt b.txt].each do |name|
+        write(name, "same\n")
+        get("/api/hash?id=#{id(name)}")
+      end
+      [%w[a.txt b.txt], %w[b.txt a.txt]].map do |name, stays|
+        body = { "id" => id(name), "copies" => [id(stays)] }
+        Thread.new { post("/api/trash", body) }
+      end.each(&:join)
+
+      refute_empty Dir.children(@dir)
+    end
   end
 
   # The page then offers to delete it for good, which is another request with
