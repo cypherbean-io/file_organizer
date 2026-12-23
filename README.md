@@ -234,8 +234,8 @@ created/modified/accessed times, hidden/executable/symlink status.
 - **The Trash is the system's own** — on Linux it is written to directly,
   by the [rules the desktops share](https://specifications.freedesktop.org/trash/latest/):
   a file only ever gets renamed into a Trash on its own disk, never copied,
-  and on other disks than your own a Trash that is a link or belongs to
-  someone else is not used. macOS and Windows are asked through a program
+  and on other disks than your own a Trash that is a link or belongs to some
+  other user is not used. macOS and Windows are asked through a program
   that comes with them (`osascript`, `powershell.exe`), started by its full
   path so that nothing else of that name is run. The file's path is handed
   over on standard input, as data; the command is always the same.
@@ -244,9 +244,15 @@ created/modified/accessed times, hidden/executable/symlink status.
   whether the file would be recycled, and stopped if not. Since it gets that
   wrong for files that are too big, the file also has a second name in its
   folder (`.file_organizer-….keep`, a hard link) until it has been seen in the
-  Recycle Bin; if Windows deleted it, it gets its old name back. On disks that
+  Recycle Bin; if Windows deleted it, it gets its old name back. That holds
+  when the program is stopped in the middle, too: PowerShell is stopped first,
+  and unless it is certain to have ended the second name stays. On disks that
   know no second names, such as exFAT ones, a file only goes if it is sure to
   fit.
+- **No file is mistaken for its neighbour** — Windows drops a dot or a space at
+  the end of a name, so that whatever is asked for a file called `notes.txt.`
+  would happen to `notes.txt`. Such a file is listed there, but it is not
+  renamed, copied, moved or deleted.
 - **Terminal escape protection** — file names, metadata tags, text
   previews, and system error messages (which quote the path) are sanitized
   before display. Control characters (including ESC),

@@ -324,6 +324,7 @@ class TestGuiAppListing < Minitest::Test
   end
 
   def test_a_name_that_is_not_valid_text_is_listed_and_its_id_still_reaches_the_file
+    not_on :windows, :mac, because: "names are always valid text there"
     assert_includes assert_listed_safely("bell\a.txt", "caf\xE9.txt".b), "caf?.txt"
   end
 
@@ -589,6 +590,7 @@ class TestGuiAppWrites < Minitest::Test
   end
 
   def test_the_names_of_missing_folders_are_sanitized
+    not_on :mac, because: "macOS drops invisible characters from such a path"
     write("report.txt")
     result = json(post("/api/copy", { "id" => id("report.txt"), "destination" => path("a\u202Eb") }))
 
@@ -851,6 +853,7 @@ class TestGuiAppOpen < Minitest::Test
   end
 
   def test_files_with_the_executable_bit_are_never_opened
+    not_on :windows, because: "Windows has no permission bits"
     File.chmod(0o755, write("run.txt", "hello\n"))
 
     assert_never_opened("run.txt")
@@ -1237,6 +1240,7 @@ class TestGuiAppSession < Minitest::Test
   # "?", so such a folder would come back as the name of a look-alike — which
   # the program would then offer to create.
   def test_folders_whose_path_cannot_be_shown_as_it_is_are_not_offered
+    not_on :windows, :mac, because: "names are always valid text there"
     odd = path("caf\xE9".b)
     FileUtils.mkdir_p(File.join(odd, "sub", "deeper"))
     assert_equal [], json(get("/api/session"))["subdirectories"]

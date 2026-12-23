@@ -160,6 +160,72 @@ class TestTrashFreedesktop < Minitest::Test
     assert_path_exists file
   end
 
+  # Its owner could swap what is in there, sticky bit or not.
+  def test_a_shared_trash_of_another_user_is_passed_over
+    folder = Struct.new(:uid) do
+      def directory? = true
+      def sticky? = true
+    end
+    trusted = [0, Process.uid, Process.uid + 1].map do |owner|
+      File.stub(:lstat, folder.new(owner)) { Freedesktop.safely_shared?("/disk/.Trash") }
+    end
+
+    assert_equal [true, true, false], trusted
+  end
+
+  def test_folders_whose_names_are_not_valid_text_are_no_obstacle
+    write("latin_caf\xE9".b + "/nötes.txt".b, "keep me\n")
+    location = Freedesktop.put(File.join(Dir.glob("#{@dir}/latin*").first.b, "nötes.txt".b))
+
+    assert_equal "keep me\n", File.read(location)
+    assert_includes info("nötes.txt"), "/latin_caf%E9/n%C3%B6tes.txt\n"
+  end
+
+  # Lets the block's thread run into something when it flushes a file.
+  module FlushHook
+    def flush
+      Thread.current[:flush_hook]&.call
+      super
+    end
+  end
+  File.prepend(FlushHook)
+
+  # A full disk is noticed when the text is written out, not before.
+  def test_a_record_that_does_not_fit_on_the_disk_is_removed
+    file = write("notes.txt")
+    Thread.current[:flush_hook] = -> { raise Errno::ENOSPC }
+    assert_raises(Errno::ENOSPC) { Freedesktop.put(file) }
+
+    assert_path_exists file
+    assert_empty Dir.children(trash("info"))
+  ensure
+    Thread.current[:flush_hook] = nil
+  end
+
+  # Between the two halves of the move the file has both names.
+  def test_an_interrupted_move_leaves_nothing_behind
+    file = write("notes.txt", "keep me\n")
+    halfway = lambda do |from, to, _|
+      File.link(from, to)
+      raise Interrupt
+    end
+    Operations.stub(:rename_without_clobber, halfway) { assert_raises(Interrupt) { Freedesktop.put(file) } }
+
+    assert_equal "keep me\n", File.read(file)
+    assert_empty Dir.children(trash("files")) + Dir.children(trash("info"))
+  end
+
+  def test_a_move_interrupted_at_its_very_end_keeps_its_record
+    late = lambda do |from, to, _|
+      File.rename(from, to)
+      raise Interrupt
+    end
+    Operations.stub(:rename_without_clobber, late) { assert_raises(Interrupt) { Freedesktop.put(write("notes.txt")) } }
+
+    assert_equal ["notes.txt"], Dir.children(trash("files"))
+    assert_equal ["notes.txt.trashinfo"], Dir.children(trash("info"))
+  end
+
   # What looks like one disk can be two to the system (a bind mount, say).
   # Nothing is copied from one to the other.
   def test_a_trash_that_a_file_cannot_be_moved_to_directly_is_none

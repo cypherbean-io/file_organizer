@@ -54,6 +54,7 @@ class TestOpenGuards < Minitest::Test
   end
 
   def test_files_with_the_executable_bit_cannot_be_opened
+    not_on :windows, because: "Windows has no permission bits"
     file = write("run.txt", "hello\n")
     File.chmod(0o755, file)
     refute FileInfo.new(file).openable?
@@ -252,6 +253,7 @@ class TestChecksum < Minitest::Test
   # A named pipe swapped in after the lstat used to park the reader forever
   # once some process held it open; it is now refused on sight.
   def test_refuses_anything_but_a_regular_file
+    not_on :windows, because: "Windows has no named pipes"
     File.mkfifo(path("pipe"))
     writer = File.open(path("pipe"), File::RDWR)
     error = assert_raises(SystemCallError) { SafeFile.read(path("pipe"), 16) }
@@ -416,6 +418,7 @@ class TestCLIDirectoryArgument < Minitest::Test
 
   # The filesystem allows a name that is not valid UTF-8, and so must we.
   def test_a_folder_name_that_is_not_valid_utf8_can_be_reviewed
+    not_on :mac, because: "names are always valid text there"
     folder = path("caf\xE9")
     Dir.mkdir(folder)
     File.write(File.join(folder, "a.txt"), "hello\n")

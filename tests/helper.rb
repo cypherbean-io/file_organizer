@@ -27,6 +27,14 @@ module OrganizerTest
 
   attr_reader :output
 
+  # For a test about something that these systems (:windows, :mac) do not have
+  # at all, so that there is nothing to test. Not for anything that merely
+  # fails there.
+  def not_on(*systems, because:)
+    here = (:windows if WINDOWS) || (:mac if MAC)
+    skip "not on this system: #{because}" if systems.include?(here)
+  end
+
   WINDOWS = RbConfig::CONFIG["host_os"].match?(/mswin|mingw|cygwin/i)
   MAC = RbConfig::CONFIG["host_os"].match?(/darwin/i)
 
@@ -128,15 +136,18 @@ module TrashTest
   def setup
     super
     @data_home = ENV["XDG_DATA_HOME"]
-    ENV["XDG_DATA_HOME"] = Dir.mktmpdir("file_organizer_trash", OrganizerTest::SCRATCH)
+    ENV["XDG_DATA_HOME"] = @scratch_home = Dir.mktmpdir("file_organizer_trash", OrganizerTest::SCRATCH)
     Locations.list = []
   end
 
   def teardown
-    Locations.list.each { |location| take_out(location) }
+    Locations.list&.each { |location| take_out(location) }
     Locations.list = nil
-    FileUtils.remove_entry(ENV["XDG_DATA_HOME"])
-    ENV["XDG_DATA_HOME"] = @data_home
+    # Only ever the folder made above, whatever the variable says by now.
+    if @scratch_home
+      ENV["XDG_DATA_HOME"] = @data_home
+      FileUtils.remove_entry(@scratch_home)
+    end
     super
   end
 

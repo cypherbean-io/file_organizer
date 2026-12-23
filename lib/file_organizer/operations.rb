@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "rbconfig"
 require "securerandom"
 
 module FileOrganizer
@@ -73,11 +74,16 @@ module FileOrganizer
       end
     end
 
+    # Windows drops these at the end of a name. For a name that has them all
+    # the same it would act on another file, the one without.
+    WINDOWS_DROPS = /[. ]\z/n
+
     module_function
 
     # --- rename ---------------------------------------------------------------
 
     def check_rename(path, new_name)
+      return mistakable(path) if mistakable?(path)
       unless valid_filename?(new_name)
         return failure(path, "Invalid name: no path separators, control characters, '.' or '..'.")
       end
@@ -135,18 +141,42 @@ module FileOrganizer
 
     # Never deletes anything: where there is no Trash the file stays.
     def trash(path, dry_run: false)
+      return mistakable(path) if mistakable?(path)
+
       name = File.basename(path)
       return preview(path, "move #{name} to the #{Trash.name}") if dry_run
 
       Trash.put(path)
       success(nil, "Moved #{name} to the #{Trash.name}.")
+    rescue Trash::Incomplete => e
+      success(nil, text("Moved ", name, " to the #{Trash.name}, but ", e.message, "."))
     rescue Trash::Unavailable => e
-      Result.new(status: :no_trash, path: path, message: "#{name} cannot go to the #{Trash.name}: #{e.message}.")
+      message = text(name, " cannot go to the #{Trash.name}: ", e.message, ".")
+      Result.new(status: :no_trash, path: path, message: message)
     rescue Trash::Failed, SystemCallError => e
-      failure(present?(path) ? path : nil, "Could not move #{name} to the #{Trash.name}: #{e.message}.")
+      failure(present?(path) ? path : nil, text("Could not move ", name, " to the #{Trash.name}: ", e.message, "."))
+    end
+
+    # Joined as bytes: a name and the system's message about it can be in
+    # different encodings, and joining those can raise.
+    def text(*parts)
+      parts.map(&:b).join.force_encoding(Encoding::UTF_8)
+    end
+
+    def mistakable?(path)
+      windows? && WINDOWS_DROPS.match?(File.basename(path).b)
+    end
+
+    def mistakable(path)
+      failure(path, "Windows cannot tell this file from another one, because its name ends with a dot or a space.")
+    end
+
+    def windows?
+      RbConfig::CONFIG["host_os"].match?(/mswin|mingw|cygwin/i)
     end
 
     def delete(path, dry_run: false)
+      return mistakable(path) if mistakable?(path)
       return preview(path, "delete #{File.basename(path)}") if dry_run
 
       File.unlink(path) # removes a symlink itself, never its target
@@ -178,6 +208,7 @@ module FileOrganizer
     # A relative destination is taken from the folder the file is in, not from
     # wherever the program was started.
     def check_transfer(path, destination, overwrite: false, create_folders: [])
+      return mistakable(path) if mistakable?(path)
       return failure(path, "Only regular files can be copied or moved.") unless File.lstat(path).file?
 
       destination_dir = File.expand_path(destination, File.dirname(path))

@@ -35,9 +35,10 @@ module FileOrganizer
       module_function
 
       def put(path)
+        path = File.expand_path(path)
         raise Unavailable, "it is in the Trash already" if path.match?(%r{/\.Trash(es/\d+)?/})
 
-        answer = SystemProgram.ask([PROGRAM, "-l", "JavaScript", "-e", SCRIPT], path)
+        answer = SystemProgram.new(PROGRAM, "-l", "JavaScript", "-e", SCRIPT).ask(path)
         return answer["location"] if answer["location"]
         raise Unavailable, "the disk it is on has no Trash" if no_trash?(answer)
 

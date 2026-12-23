@@ -315,6 +315,7 @@ class TestActionsNewFolder < Minitest::Test
 
   # A format character is allowed in a name, but not to act on the terminal.
   def test_new_folder_names_are_shown_escaped
+    not_on :mac, because: "macOS drops invisible characters from such a path"
     answering(path("a\u202Eb/c"), "") { Actions.copy(@source) }
 
     refute_includes output, "\u202E"

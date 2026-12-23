@@ -24,58 +24,70 @@ module FileOrganizer
 
       def put(path)
         folder = File.realpath(File.dirname(path))
-        path = File.join(folder, File.basename(path))
-        device = File.lstat(path).dev
+        path = join(folder, File.basename(path))
         refuse_what_is_in_the_trash(path)
+        device = File.lstat(folder).dev # not the file's, which some file systems make up
 
         if (trash = home_trash(device))
           store(path, trash, path)
         else
           top = top_folder(path, device)
-          store(path, volume_trash(top), path.delete_prefix(top).delete_prefix("/"))
+          store(path, volume_trash(top), path.b.delete_prefix(top.b).delete_prefix("/"))
         end
       rescue Errno::EXDEV
         raise Unavailable, "the Trash is on another disk"
+      end
+
+      # As bytes: names need not be valid text, and joining such a one to
+      # another can raise.
+      def join(*names)
+        names.map(&:b).join("/").squeeze("/").force_encoding(Encoding::UTF_8)
       end
 
       # Moves +path+ into +trash+, recorded as having been at +origin+. The
       # record comes first and stakes out the name, so that two programs
       # never settle on the same one.
       def store(path, trash, origin)
-        files, records = %w[files info].map { |name| File.join(trash, name) }
-        record_text = "[Trash Info]\nPath=#{escape(origin)}\nDeletionDate=#{Time.now.strftime('%Y-%m-%dT%H:%M:%S')}\n"
+        text = "[Trash Info]\nPath=#{escape(origin)}\nDeletionDate=#{Time.now.strftime('%Y-%m-%dT%H:%M:%S')}\n"
+        entry = File.lstat(path)
         (1..NAMES).each do |number|
           name = name_in_trash(File.basename(path), number)
-          record = File.join(records, name + RECORD)
-          target = File.join(files, name)
-          next if Operations.present?(target) || !write_record(record, record_text)
-          return target if moved?(path, target, record)
+          target = join(trash, "files", name)
+          next if Operations.present?(target)
+
+          moved = with_record(join(trash, "info", name + RECORD), text, target, entry) do
+            Operations.rename_without_clobber(path, target, false)
+            true
+          ensure
+            # Interrupted halfway, the file has both names.
+            Operations.discard(target) if Operations.same_entry?(path, target)
+          end
+          return target if moved
         end
         raise Failed, "no free name was found in the Trash"
       end
 
-      # False when the name turned out to be taken. The record goes again if
-      # the file did not get there.
-      def moved?(path, target, record)
-        Operations.rename_without_clobber(path, target, false)
-        true
+      # Runs the block, which is to move the file +entry+ to +target+. False
+      # if one of the two names turned out to be taken. However this ends, the
+      # record only stays if the file has arrived.
+      def with_record(record, text, target, entry)
+        created = false
+        File.open(record, File::WRONLY | File::CREAT | File::EXCL | SafeFile::NOFOLLOW, 0o600) do |file|
+          created = true
+          file.write(text)
+          file.flush
+        end
+        yield
       rescue Errno::EEXIST
-        Operations.discard(record)
         false
-      rescue SystemCallError
-        Operations.discard(record) unless Operations.present?(target)
-        raise
+      ensure
+        Operations.discard(record) if created && !arrived?(target, entry)
       end
 
-      def write_record(record, text)
-        File.open(record, File::WRONLY | File::CREAT | File::EXCL | SafeFile::NOFOLLOW, 0o600) do |file|
-          file.write(text)
-        rescue SystemCallError
-          Operations.discard(record)
-          raise
-        end
-        true
-      rescue Errno::EEXIST
+      def arrived?(target, entry)
+        there = File.lstat(target)
+        there.dev == entry.dev && there.ino == entry.ino
+      rescue SystemCallError
         false
       end
 
@@ -89,7 +101,7 @@ module FileOrganizer
         mark ||= ".#{number <= NUMBERED_NAMES ? number : SecureRandom.hex(8)}"
         room = NAME_MAX_BYTES - RECORD.bytesize - mark.bytesize - extension.bytesize
         stem = name.delete_suffix(extension)
-        stem = stem.byteslice(0, room).force_encoding(Encoding::UTF_8).scrub("").b if stem.bytesize > room
+        stem = stem.byteslice(0, [room, 0].max).force_encoding(Encoding::UTF_8).scrub("").b if stem.bytesize > room
         (stem + mark + extension).force_encoding(Encoding::UTF_8)
       end
 
@@ -124,7 +136,7 @@ module FileOrganizer
       # The Trash of a disk with the top folder +top+: a folder of our own
       # in the one it has for everyone, or else right at the top. Anyone may
       # be able to write there, so nothing is used that is a link or belongs
-      # to somebody else.
+      # to some other user, who could swap what is in it.
       def volume_trash(top)
         shared = File.join(top, ".Trash")
         trash = own_folder(File.join(shared, Process.uid.to_s)) if safely_shared?(shared)
@@ -138,7 +150,7 @@ module FileOrganizer
 
       def safely_shared?(folder)
         stat = File.lstat(folder)
-        stat.directory? && stat.sticky?
+        stat.directory? && stat.sticky? && [0, Process.uid].include?(stat.uid)
       rescue SystemCallError
         false
       end

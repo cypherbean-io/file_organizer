@@ -76,6 +76,56 @@ class TestRecycleBinLimits < Minitest::Test
     end
   end
 
+  # As on a computer whose administrator allows PowerShell only the harmless.
+  def test_a_computer_that_restricts_powershell
+    restricted = "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'; #{Trash::Windows::LOADER}"
+    with_constant(Trash::Windows, :LOADER, restricted) { assert_kept(write("notes.txt")) }
+  end
+
+  def test_a_protected_file_that_cannot_go_is_still_protected
+    file = write("notes.txt")
+    File.chmod(0o444, file)
+    with_bin("NukeOnDelete", 1) { assert_kept(file) }
+
+    refute File.writable?(file)
+  ensure
+    File.chmod(0o666, file)
+  end
+
+  # "notes.txt." can only be made in a roundabout way, but then it is there.
+  def test_a_name_that_windows_cannot_tell_from_another
+    neighbour = write("notes.txt", "keep me\n")
+    run!("cmd", "/c", "copy", neighbour.tr("/", "\\"), "\\\\?\\#{path('notes.txt.').tr('/', '\\')}")
+    assert_includes Dir.children(@dir), "notes.txt."
+
+    [Operations.trash(path("notes.txt.")), Operations.delete(path("notes.txt."))].each do |result|
+      puts "    #{name}: #{result.message}"
+      assert result.error?
+    end
+    assert_equal "keep me\n", File.read(neighbour)
+  ensure
+    system("cmd", "/c", "del", "\\\\?\\#{path('notes.txt.').tr('/', '\\')}")
+  end
+
+  # Quitting while PowerShell is still at it must not cost the file, not even
+  # one that Windows would delete.
+  def test_quitting_at_any_moment_never_loses_the_file
+    with_bin("MaxCapacity", 1) do
+      [0.1, 0.4, 0.6, 0.8, 1.0, 1.2, 1.5, 2.0].each do |wait|
+        file = write("big.bin", "\0" * (3 << 20))
+        program = "require #{File.expand_path('../../lib/file_organizer', __dir__).dump}; " \
+                  "Thread.new { FileOrganizer::Trash.put(#{file.dump}) }; sleep #{wait}"
+        system(RbConfig.ruby, "-e", program, out: File::NULL, err: File::NULL)
+        sleep 1
+        left = Dir.children(@dir).select { |name| File.size(path(name)) == 3 << 20 }
+        puts "    #{name}: after #{wait} s: #{left.inspect}"
+
+        refute_empty left, "after #{wait} s"
+        left.each { |name| File.unlink(path(name)) }
+      end
+    end
+  end
+
   def on_the_network(file)
     "//localhost/#{file[0]}$#{file[2..]}"
   end

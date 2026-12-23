@@ -76,6 +76,7 @@ class TestOperationsRename < Minitest::Test
   # not valid UTF-8. The checks are byte-wise now, so such a name is judged
   # on its bytes instead of crashing the caller.
   def test_names_that_are_not_valid_utf8_are_judged_byte_wise
+    not_on :mac, because: "names are always valid text there"
     file = write("before.txt")
     rejected = ["caf\xE9\n.txt", "\xFF\x01".b, "c1\xC2\x9B[31m".b, "\xC2\x85".b]
     rejected.each do |name|
@@ -573,6 +574,7 @@ class TestOperationsTransfer < Minitest::Test
   # A named pipe at the target name used to pass the check, and the copy
   # then blocked forever opening it for writing.
   def test_a_fifo_at_the_target_is_refused_even_with_overwrite
+    not_on :windows, because: "Windows has no named pipes"
     File.mkfifo(@target)
     check = Operations.check_transfer(@source, @destination, overwrite: true)
 
@@ -632,6 +634,7 @@ class TestOperationsTransfer < Minitest::Test
   # What a power cut may not take: the bytes of the copy first, then its name,
   # and only then may the original go.
   def test_a_move_across_filesystems_is_on_disk_before_the_source_is_removed
+    not_on :windows, because: "Windows cannot flush a folder to the disk"
     flushed = []
     look = lambda do |file|
       assert_path_exists @source
@@ -646,6 +649,7 @@ class TestOperationsTransfer < Minitest::Test
 
   # A new folder is itself a name in its parent, and as easily lost.
   def test_new_folders_are_on_disk_before_the_source_is_removed
+    not_on :windows, because: "Windows cannot flush a folder to the disk"
     flushed = []
     look = lambda do |file|
       assert_path_exists @source
@@ -662,6 +666,7 @@ class TestOperationsTransfer < Minitest::Test
   end
 
   def test_a_new_folder_that_cannot_be_flushed_is_dropped_and_the_source_kept
+    not_on :windows, because: "Windows cannot flush a folder to the disk"
     broken = ->(file) { raise Errno::EIO if file.stat.directory? }
     result = on_fsync(broken) { Operations.move(@source, path("dest/2026"), create_folders: [path("dest/2026")]) }
 
@@ -681,6 +686,7 @@ class TestOperationsTransfer < Minitest::Test
   end
 
   def test_a_folder_that_cannot_be_flushed_keeps_the_source
+    not_on :windows, because: "Windows cannot flush a folder to the disk"
     [Errno::EIO, Errno::ENOENT].each do |error|
       broken = ->(file) { raise error if file.stat.directory? }
       result = across_filesystems do
@@ -1198,11 +1204,72 @@ class TestOperationsTrash < Minitest::Test
     assert_path_exists file
   end
 
+  def test_a_leftover_is_mentioned_but_the_file_is_in_the_trash
+    leaves = Module.new do
+      def self.put(path)
+        File.unlink(path)
+        raise FileOrganizer::Trash::Incomplete, "something was left behind"
+      end
+    end
+    result, name = Trash.stub(:system, leaves) { [Operations.trash(write("notes.txt")), Trash.name] }
+
+    assert result.ok?
+    assert_nil result.path
+    assert_equal "Moved notes.txt to the #{name}, but something was left behind.", result.message
+  end
+
+  # The message of the system may quote a path in some other encoding.
+  def test_an_error_about_an_odd_name_is_still_an_error
+    refuses = Module.new { def self.put(path) = raise(Errno::EACCES, path.b) }
+    write("café.txt")
+    result = Trash.stub(:system, refuses) { Operations.trash(path("café.txt")) }
+
+    assert result.error?
+    assert_includes result.message, "café.txt"
+  end
+
   def test_a_file_that_is_gone_is_an_error
     result = Operations.trash(path("gone.txt"))
 
     assert result.error?
     assert_nil result.path
     assert_includes result.message, "Could not move gone.txt to the #{Trash.name}"
+  end
+end
+
+# Windows drops a dot or a space at the end of a name. A name can have one all
+# the same, made by a program for Linux, say. Whatever is asked for such a file
+# would then happen to its neighbour "notes.txt".
+class TestOperationsNamesThatWindowsChanges < Minitest::Test
+  include OrganizerTest
+
+  def refusals(name)
+    file = path(name)
+    Operations.stub(:windows?, true) do
+      [Operations.trash(file), Operations.delete(file), Operations.rename(file, "new.txt"),
+       Operations.move(file, mkdir("dest")), Operations.copy(file, mkdir("dest"))]
+    end
+  end
+
+  def test_such_a_file_is_left_alone_and_so_is_its_neighbour
+    write("notes.txt", "keep me\n")
+    ["notes.txt.", "notes.txt "].each do |name|
+      refusals(name).each do |result|
+        assert result.error?, result.inspect
+        assert_equal path(name), result.path
+        assert_includes result.message, "ends with a dot or a space"
+      end
+    end
+
+    assert_equal "keep me\n", File.read(path("notes.txt"))
+    assert_empty Dir.children(path("dest"))
+  end
+
+  def test_elsewhere_it_is_a_name_like_any_other
+    write("notes.txt", "keep me\n")
+    write("notes.txt.", "delete me\n")
+
+    assert Operations.stub(:windows?, false) { Operations.delete(path("notes.txt.")) }.ok?
+    assert_equal ["notes.txt"], Dir.children(@dir)
   end
 end

@@ -16,13 +16,16 @@ module FileOrganizer
     # It went wrong in a way that is not the system's own error.
     class Failed < Error; end
 
+    # The file is in the Trash, but something of it was left behind.
+    class Incomplete < Error; end
+
     module_function
 
     # Returns where the file is now. Whatever the system reports, the file
     # has to be gone from its place for this to count as done.
     def put(path)
       before = File.lstat(path)
-      location = system.put(File.expand_path(path))
+      location = system.put(path)
       raise Failed, "the system reported success, but the file is still there" if there?(path, before)
 
       location

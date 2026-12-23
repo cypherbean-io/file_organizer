@@ -595,7 +595,8 @@ ruby bin/file_organizer --read-only --gui /some/shared/folder
 | "Move failed: … copied to …, but the original could not be removed" | You moved the file to another disk, but it can't be deleted from its old folder, or the other disk reported a problem. Your original is still there; check the copy before deleting it yourself. |
 | "… cannot go to the Trash: …" | There is no Trash for that file; the message says why. The file is still in its place. Move it to another disk, or type `yes` to delete it for good. |
 | "Could not move … to the Recycle Bin: another program is using it" | Close the program that has the file open and try again. |
-| A file called `.file_organizer-….keep` turned up (Windows) | The program was interrupted while moving a file to the Recycle Bin. It is that file. If the file isn't in its folder or in the Recycle Bin, rename this one back; otherwise you can delete it. |
+| A file called `.file_organizer-….keep` turned up (Windows) | The program was interrupted while moving a file to the Recycle Bin. It is that file, kept safe. If the file isn't in its folder or in the Recycle Bin, rename this one back; otherwise you can delete it. |
+| "Windows cannot tell this file from another one" | Its name ends with a dot or a space, which Windows ignores. Rename it with the program that made it, for example in WSL. |
 | Open isn't offered for a file | It's a program, script, or launcher file, which File Organizer never opens, or you're in `--read-only` mode. |
 | The browser didn't open | Copy the **Address** line from the terminal into your browser, including the `?t=…` part. |
 | The page says "Not authorized" | The address is from an earlier run (each run gets a new key), or the `?t=…` part is missing. Use the address the terminal printed this time. |

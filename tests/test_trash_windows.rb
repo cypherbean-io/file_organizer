@@ -17,13 +17,20 @@ class TestTrashWindows < Minitest::Test
     @bin = mkdir("bin")
   end
 
-  # Runs the block with +windows+ answering in the place of Windows.
-  def put(windows, file: @file, &block)
-    FileOrganizer::Trash::SystemProgram.stub(:ask, ->(_command, input) { windows.call(JSON.parse(input)) }) do
-      return Windows.put(file) unless block
-
-      yield
+  Program = Struct.new(:windows, :ended) do
+    def ask(question)
+      windows.call(JSON.parse(question))
     end
+
+    def ended?
+      ended
+    end
+  end
+
+  # Moves the file to the Recycle Bin with +windows+ answering in the place of
+  # Windows.
+  def put(windows, file: @file, ended: true)
+    FileOrganizer::Trash::SystemProgram.stub(:new, ->(*) { Program.new(windows, ended) }) { Windows.put(file) }
   end
 
   def recycled
@@ -113,18 +120,97 @@ class TestTrashWindows < Minitest::Test
     assert_equal false, asked["mustFit"]
   end
 
+  # What Ruby does on Windows, where the protection belongs to the file and
+  # not to one of its names: it is taken off to drop a name.
+  def dropping_a_name_takes_the_protection_off(&block)
+    unlink = File.method(:unlink)
+    File.stub(:unlink, ->(name) { File.chmod(0o644, name) && unlink.call(name) }, &block)
+  end
+
   def test_a_read_only_file_is_still_read_only_in_the_recycle_bin
     File.chmod(0o444, @file)
-    location = put(->(_) { recycled })
+    location = dropping_a_name_takes_the_protection_off { put(->(_) { recycled }) }
 
-    refute_equal 0, File.stat(location).mode & 0o444
     assert_equal 0, File.stat(location).mode & 0o222
   end
 
-  # Windows drops them, and would take "notes.txt" for "notes.txt.".
-  def test_a_name_that_windows_would_change_is_refused
-    ["notes.txt.", "notes.txt "].each do |name|
-      assert_raises(Unavailable, name) { put(->(_) { flunk "asked" }, file: path(name)) }
+  def test_a_read_only_file_that_stays_is_still_read_only
+    File.chmod(0o444, @file)
+    unlink = File.method(:unlink)
+    deletes = lambda do |_|
+      unlink.call(@file)
+      { "deleted" => true }
     end
+
+    [->(_) { { "unavailable" => "switched off" } }, deletes].each do |windows|
+      dropping_a_name_takes_the_protection_off { assert_raises(Unavailable) { put(windows) } }
+      assert_equal 0, File.stat(@file).mode & 0o222
+    end
+    assert_untouched
+  end
+
+  # Then nothing may be done that relies on it having ended.
+  def test_the_second_name_stays_while_windows_may_still_be_at_work
+    assert_raises(Failed) { put(->(_) { raise Failed, "stopped" }, ended: false) }
+    File.unlink(@file)
+
+    kept = Dir.children(@dir) - ["bin"]
+    assert_equal ["keep me\n"], kept.map { |name| File.read(path(name)) }
+  end
+
+  # The real thing, with a program that takes its time to delete the file.
+  def test_a_file_survives_being_interrupted_at_any_time
+    slow = "file = JSON.parse($stdin.read)['path'].tr(92.chr, '/'); sleep 0.6; File.unlink(file); puts JSON.generate(deleted: true)"
+    [0.0, 0.2, 0.5, 0.7].each do |wait|
+      Windows.stub(:command, [RbConfig.ruby, "-rjson", "-e", slow]) do
+        moving = Thread.new { Windows.put(@file) }
+        moving.report_on_exception = false
+        sleep wait
+        moving.kill
+        moving.join
+      rescue Unavailable
+        nil
+      end
+      sleep 0.7
+
+      assert_untouched
+    end
+  end
+
+  # A virus scanner may be reading the file, say.
+  def refusing_to_drop_the_second_name(&block)
+    unlink = File.method(:unlink)
+    refuses = ->(name) { name.end_with?(".keep") ? raise(Errno::EACCES, name) : unlink.call(name) }
+    with_constant(Windows, :DROP_PAUSE_SECONDS, 0) { File.stub(:unlink, refuses, &block) }
+  end
+
+  def test_a_recycled_file_counts_as_such_even_if_its_second_name_stays
+    error = refusing_to_drop_the_second_name do
+      assert_raises(FileOrganizer::Trash::Incomplete) { put(->(_) { recycled }) }
+    end
+
+    assert_equal "keep me\n", File.read(File.join(@bin, "$R1.txt"))
+    assert_includes error.message, (Dir.children(@dir) - ["bin"]).first
+  end
+
+  def test_a_file_put_back_keeps_its_name_even_if_the_second_one_stays
+    unlink = File.method(:unlink)
+    deletes = lambda do |_|
+      unlink.call(@file)
+      { "deleted" => true }
+    end
+    error = refusing_to_drop_the_second_name { assert_raises(Failed) { put(deletes) } }
+
+    assert_equal "keep me\n", File.read(@file)
+    assert_includes error.message, (Dir.children(@dir) - %w[bin notes.txt]).first
+  end
+
+  def test_a_second_name_that_is_in_use_for_a_moment_is_tried_again
+    unlink = File.method(:unlink)
+    refusals = 3
+    busy = ->(name) { (refusals -= 1).negative? ? unlink.call(name) : raise(Errno::EACCES, name) }
+    with_constant(Windows, :DROP_PAUSE_SECONDS, 0) { File.stub(:unlink, busy) { put(->(_) { recycled }) } }
+
+    assert_equal ["bin"], Dir.children(@dir)
   end
 end

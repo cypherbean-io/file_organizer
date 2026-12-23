@@ -38,6 +38,7 @@ class TestViewerLaunch < Minitest::Test
   # Ctrl-C in the terminal goes to a whole process group; it stops the GUI and
   # must not take the application showing the user's file with it.
   def test_a_launched_application_is_out_of_reach_of_the_terminals_ctrl_c
+    not_on :windows, because: "Windows has no process groups of this kind"
     tracking_launches do |pids|
       Viewer.launch([RUBY, "-e", "sleep"], grace: 0)
       refute_equal Process.getpgrp, Process.getpgid(pids.first)

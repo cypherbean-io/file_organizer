@@ -26,6 +26,7 @@ jobs:
         include:
           - { system: Linux, runner: ubuntu-latest }
           - { system: macOS, runner: macos-latest }
+          - { system: macOS-Intel, runner: macos-15-intel }
           - { system: Windows, runner: windows-latest }
     steps:
       - uses: actions/checkout@v5

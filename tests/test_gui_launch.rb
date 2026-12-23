@@ -13,6 +13,7 @@ class TestGuiLaunch < Minitest::Test
   URL = "http://127.0.0.1:4321/?t=secret-key_123"
 
   def test_the_browser_is_handed_a_private_page_not_the_address
+    not_on :windows, because: "Windows has no permission bits"
     handed = nil
     session = Gui::Session.new(@dir)
     launch_dir = Viewer.stub(:open_in_browser, ->(page) { handed = page; true }) do
