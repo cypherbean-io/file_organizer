@@ -113,6 +113,29 @@ module OrganizerTest
   end
 end
 
+# A test that hangs would hold up the whole run until somebody ends it, and
+# then nobody could tell which one it was, or where it got stuck.
+module EndOfPatience
+  SECONDS = 50
+
+  def before_setup
+    @impatient = Thread.new do
+      sleep SECONDS
+      STDERR.puts "\n#{self.class}##{name} has been running for #{SECONDS} seconds:"
+      (Thread.list - [Thread.current]).each { |thread| STDERR.puts thread.inspect, thread.backtrace, "" }
+      exit!(1)
+    end
+    super
+  end
+
+  def after_teardown
+    super
+  ensure
+    @impatient&.kill
+  end
+end
+Minitest::Test.prepend(EndOfPatience)
+
 # For tests that put files into the Trash: the real one of the system on
 # macOS and Windows, and on Linux one in a scratch folder. Whatever a test
 # puts there is taken out again.
