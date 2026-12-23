@@ -158,7 +158,7 @@ class TestTrashWindows < Minitest::Test
     assert_equal ["keep me\n"], kept.map { |name| File.read(path(name)) }
   end
 
-  # The real thing, with a program that takes its time to delete the file.
+  # With a real program, which takes its time to delete the file.
   def test_a_file_survives_being_interrupted_at_any_time
     slow = "file = JSON.parse($stdin.read)['path'].tr(92.chr, '/'); sleep 0.6; File.unlink(file); puts JSON.generate(deleted: true)"
     [0.0, 0.2, 0.5, 0.7].each do |wait|
@@ -175,6 +175,32 @@ class TestTrashWindows < Minitest::Test
 
       assert_untouched
     end
+  end
+
+  # Whatever it is doing at that moment, apart from waiting for Windows, it
+  # finishes, so that no second name is left behind.
+  def test_being_stopped_while_the_second_name_is_made_leaves_nothing_behind
+    link = File.method(:link)
+    stopped = lambda do |from, to|
+      moving = Thread.current
+      link.call(from, to)
+      Thread.new { moving.kill }.join
+    end
+    File.stub(:link, stopped) { Thread.new { put(->(_) { recycled }) }.join }
+
+    assert_empty Dir.children(@dir).grep(/keep/)
+    assert_equal 1, [@file, File.join(@bin, "$R1.txt")].count { |name| File.exist?(name) }
+  end
+
+  def test_ctrl_c_while_the_second_name_is_made_leaves_nothing_behind
+    link = File.method(:link)
+    interrupted = lambda do |from, to|
+      link.call(from, to)
+      raise Interrupt
+    end
+    File.stub(:link, interrupted) { assert_raises(Interrupt) { put(->(_) { flunk "asked Windows" }) } }
+
+    assert_untouched
   end
 
   # A virus scanner may be reading the file, say.

@@ -9,15 +9,21 @@ require_relative "test_gui_server"
 module SlowClientHelpers
   # Sends +text+ one byte every +interval+ seconds on each socket, from a
   # thread of its own, until it runs out or the server hangs up.
+  # A socket that has been answered gets no more: Windows throws an answer
+  # away that is not read yet when a byte meets the closed connection.
   def drip(sockets, text, interval)
     Thread.new do
       text.each_char do |byte|
-        sockets.each { |socket| socket.write(byte) }
+        sockets.each { |socket| socket.write(byte) unless answered?(socket) }
         sleep interval
       end
     rescue IOError, SystemCallError
       nil
     end
+  end
+
+  def answered?(socket)
+    !IO.select([socket], nil, nil, 0).nil?
   end
 
   # A client with a tiny receive window, so the server's writes back up as soon

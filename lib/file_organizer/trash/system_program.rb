@@ -50,26 +50,40 @@ module FileOrganizer
         nil
       end
 
-      # Returns what it wrote to its output and to its error output.
+      # Returns what it wrote to its output and to its error output. The end of
+      # our thread only cuts the conversation short, never the start or the
+      # stop of the program.
       def run(question, timeout)
-        @ended = false
-        Open3.popen3(*@command) do |stdin, stdout, stderr, process|
-          [stdin, stdout, stderr].each(&:binmode)
-          readers = [stdout, stderr].map { |stream| Thread.new { stream.read } }
-          hand_over(stdin, question)
-          unless process.join(timeout) && readers.all? { |reader| reader.join(LAST_WORDS_SECONDS) }
-            raise Failed, "the system did not answer within #{timeout} seconds"
-          end
-
-          next readers.map(&:value)
+        Thread.handle_interrupt(Object => :never) do
+          *streams, process = start
+          Thread.handle_interrupt(Object => :immediate) { converse(*streams, process, question, timeout) }
         ensure
-          readers&.each(&:kill)
-          @ended = stop(process)
+          @ended = stop(process) if process
+          streams&.each(&:close)
         end
-      rescue Errno::ENOENT, Errno::EACCES
-        @ended = true
+      end
+
+      def start
+        @ended = false
+        Open3.popen3(*@command).each { |part| part.binmode if part.is_a?(IO) }
+      rescue SystemCallError => e
+        @ended = true # it never began
+        raise unless e.is_a?(Errno::ENOENT) || e.is_a?(Errno::EACCES)
+
         program = @command.grep(String).first
         raise Unavailable, "#{File.basename(program)}, which is needed to reach it, cannot be started"
+      end
+
+      def converse(stdin, stdout, stderr, process, question, timeout)
+        readers = [stdout, stderr].map { |stream| Thread.new { stream.read } }
+        hand_over(stdin, question)
+        unless process.join(timeout) && readers.all? { |reader| reader.join(LAST_WORDS_SECONDS) }
+          raise Failed, "the system did not answer within #{timeout} seconds"
+        end
+
+        readers.map(&:value)
+      ensure
+        readers&.each { |reader| reader.kill.join }
       end
 
       def hand_over(stdin, question)

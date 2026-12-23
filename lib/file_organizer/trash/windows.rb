@@ -28,13 +28,20 @@ module FileOrganizer
 
       module_function
 
+      # Only the wait for Windows can be cut short by the end of our thread
+      # (see SystemProgram). Ctrl-C can come at any time, which is why the
+      # second name is known before it is made.
       def put(path)
-        path = File.expand_path(path)
+        Thread.handle_interrupt(Object => :never) { put_safely(File.expand_path(path)) }
+      end
+
+      def put_safely(path)
         mode = File.lstat(path).mode
         program = SystemProgram.new(*command)
-        spare = spare_name(path)
-        location = recycle(program, path, spare)
-        return location if spare.nil?
+        spare = File.join(File.dirname(path), ".file_organizer-#{SecureRandom.hex(8)}.keep")
+        kept = give_second_name(path, spare)
+        location = recycle(program, path, kept)
+        return location unless kept
         raise Failed, "it is not where Windows says" unless same_file?(location, spare)
 
         recycled = true
@@ -46,27 +53,27 @@ module FileOrganizer
       ensure
         # As long as Windows may be at work, the second name is all that is
         # sure to be left of the file.
-        put_back(path, spare, mode) if spare && !recycled && program.ended?
+        put_back(path, spare, mode) if !recycled && program&.ended? && spare && Operations.present?(spare)
       end
 
-      # A second name for the file, or nil where the disk has no such thing.
-      # Windows announces that it will recycle a file even if that is too big
-      # for the Recycle Bin, and then deletes it. This name keeps it.
-      def spare_name(path)
-        return if File.symlink?(path)
+      # Returns whether the file has the second name now; some disks have no
+      # such thing. Windows announces that it will recycle a file even if that
+      # is too big for the Recycle Bin, and then deletes it. This name keeps
+      # it.
+      def give_second_name(path, spare)
+        return false if File.symlink?(path)
 
-        spare = File.join(File.dirname(path), ".file_organizer-#{SecureRandom.hex(8)}.keep")
         File.link(path, spare)
-        spare
+        true
       rescue SystemCallError, NotImplementedError
-        nil
+        false
       end
 
-      def recycle(program, path, spare)
-        answer = program.ask(JSON.generate("path" => path.tr("/", "\\"), "mustFit" => spare.nil?))
+      def recycle(program, path, kept)
+        answer = program.ask(JSON.generate("path" => path.tr("/", "\\"), "mustFit" => !kept))
         return answer["location"].tr("\\", "/") if answer["location"]
         raise Unavailable, answer["unavailable"] if answer["unavailable"]
-        raise Unavailable, "it is too big for the Recycle Bin" if answer["deleted"] && spare
+        raise Unavailable, "it is too big for the Recycle Bin" if answer["deleted"] && kept
         raise Failed, "Windows deleted it for good" if answer["deleted"]
 
         raise Failed, answer["message"] || "Windows gave no reason"
