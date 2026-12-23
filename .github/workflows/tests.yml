@@ -1,0 +1,36 @@
+# Runs the whole suite on every system the program supports. The Trash works
+# differently on each of them, and so do links, permissions and file names.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# The tests only need to read the code.
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: Linux, runner: ubuntu-latest }
+          - { system: macOS, runner: macos-latest }
+          - { system: Windows, runner: windows-latest }
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # The Ruby that comes with the machine: the program needs no gems.
+      - run: ruby --version
+      - run: ruby tests/all.rb
