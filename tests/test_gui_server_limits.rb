@@ -98,11 +98,12 @@ class TestGuiServerDeadlines < Minitest::Test
   end
 
   # The deadline runs from the request's first byte: steady progress does not
-  # extend it.
+  # extend it. It runs out between two bytes, since one that arrives at that
+  # very moment can cost the answer on Windows (see +drip+).
   def test_a_request_still_arriving_at_the_read_timeout_gets_408_and_is_closed
     socket = connect
     started = now
-    feeder = drip([socket], "GET /late HTTP/1.1\r\nX-Pad: #{"a" * 200}", 0.05)
+    feeder = drip([socket], "GET /late HTTP/1.1\r\nX-Pad: #{"a" * 200}", 0.2)
     reply = read_reply(socket)
     elapsed = now - started
 
