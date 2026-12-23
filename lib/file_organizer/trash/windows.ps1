@@ -230,8 +230,18 @@ function Settings {
     return ($volumes | ForEach-Object { "$($_.PSChildName) $($_.MaxCapacity) $($_.NukeOnDelete)" }) -join ' '
 }
 
+# What the Recycle Bins of the disks held when last asked, along with what has
+# gone there from here since. Asking takes longer the more there is.
+$bins = @{}
+
+function Look($root) {
+    $bins[$root] = @{ bytes = [FileOrganizer.RecycleBin]::Holds($root); since = [Diagnostics.Stopwatch]::StartNew() }
+    return $bins[$root]
+}
+
 # Why the file does not fit, if so, by the size set for the Recycle Bin of its
-# disk (in MB). A size laid down by an administrator is somewhere else.
+# disk (in MB). Asking what it holds has Windows set one, if there is none yet.
+# A size laid down by an administrator is somewhere else.
 function Obstacle($question) {
     $unknown = if ($question.mustFit) { 'it may be too big for the Recycle Bin, and Windows would then delete it' }
     foreach ($hive in 'HKCU:', 'HKLM:') {
@@ -241,13 +251,17 @@ function Obstacle($question) {
     $root = [FileOrganizer.RecycleBin]::Root($question.path)
     $volume = if ($root) { [FileOrganizer.RecycleBin]::Volume($root) }
     if (-not $volume) { return $unknown }
+    $bin = if ($bins[$root]) { $bins[$root] } else { Look $root }
     $limit = (Get-ItemProperty "$settings\$volume" -ErrorAction SilentlyContinue).MaxCapacity
     if (-not $limit) { return $unknown }
 
     $room = [long]$limit * 1MB
     if ($question.size -ge $room) { return 'it is too big for the Recycle Bin' }
-    $holds = [FileOrganizer.RecycleBin]::Holds($root)
-    if ($holds + $question.size -ge $room) { return 'it is full, and Windows would delete older files in it to make room' }
+    $tight = 2 * ($bin.bytes + $question.size) -ge $room
+    if ($tight -or $bin.since.Elapsed.TotalSeconds -gt 5) { $bin = Look $root }
+    if ($bin.bytes -lt 0) { return $unknown }
+    if ($bin.bytes + $question.size -ge $room) { return 'it is full, and Windows would delete older files in it to make room' }
+    $bin.bytes += $question.size
 }
 
 $InUse = 0x80270027 # COPYENGINE_E_SHARING_VIOLATION_SRC

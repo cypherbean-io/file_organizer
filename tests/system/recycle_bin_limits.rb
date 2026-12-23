@@ -80,8 +80,11 @@ class TestRecycleBinLimits < Minitest::Test
         assert_equal "keep me\n", File.read(location)
       end
 
+      # Nobody has set how much fits, so Windows does.
       File.write(file, "keep me\n")
-      assert_kept(file) # nobody has set how much fits
+      assert_equal "keep me\n", File.read(Trash.put(file))
+      File.write("V:/photos/big.bin", "\0" * (30 << 20))
+      assert_kept("V:/photos/big.bin")
     end
   end
 
@@ -189,34 +192,6 @@ class TestRecycleBinLimits < Minitest::Test
     assert_equal [2 << 20] * places.size, places.map { |place| File.size?(place) }
   end
 
-  # Temporary: what Windows says about a Recycle Bin.
-  def test_what_windows_says
-    ask = lambda do |label|
-      script = <<~'POWERSHELL'
-        Add-Type -Namespace T -Name Q -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SHQueryRecycleBinW(string root, [In, Out] byte[] info);'
-        $info = New-Object byte[] 24; $info[0] = 24
-        $clock = [Diagnostics.Stopwatch]::StartNew()
-        $result = [T.Q]::SHQueryRecycleBinW('V:\', $info)
-        "result $result, bytes $([BitConverter]::ToInt64($info, 8)), items $([BitConverter]::ToInt64($info, 16)), $($clock.ElapsedMilliseconds) ms"
-      POWERSHELL
-      said = IO.popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], err: %i[child out], &:read)
-      volume = `mountvol V: /L`[/\{[^}]+\}/]
-      puts "    #{name}: #{label}: #{said.strip} | #{`reg query "#{BINS}\\#{volume}" 2>&1`.split.join(' ')}"
-    end
-    with_disk("ntfs") do |file|
-      end_powershell
-      ask.call("untouched")
-      File.write(file, "x" * 1000)
-      puts "    #{name}: #{Trash.put(file)}"
-      ask.call("after one file of 1000 bytes")
-      File.symlink(@dir, "V:/link") rescue puts("no link")
-      took = seconds { 800.times { |i| File.write("V:/photos/#{i}.txt", "x" * 100); Trash.put("V:/photos/#{i}.txt") } }
-      ask.call("after 800 more in #{took.round(1)} s")
-    end
-  ensure
-    end_powershell
-  end
-
   # As on a computer whose administrator allows PowerShell only the harmless.
   def test_a_computer_that_restricts_powershell
     end_powershell
@@ -251,46 +226,79 @@ class TestRecycleBinLimits < Minitest::Test
     system("cmd", "/c", "del", "\\\\?\\#{path('notes.txt.').tr('/', '\\')}")
   end
 
+  # Has the program believe that a file is empty, and so fits. Then Windows
+  # says that it will recycle it, and deletes it.
+  UNAWARE = <<~RUBY
+    require #{File.expand_path('../../lib/file_organizer', __dir__).dump}
+    FileOrganizer::Trash::Windows.singleton_class.prepend(Module.new do
+      def recycle(program, path, kept, _size)
+        super(program, path, kept, 0)
+      end
+    end)
+  RUBY
+
+  # Runs the block with a file that Windows would delete.
+  def with_a_file_windows_deletes
+    with_disk("ntfs") do
+      with_bin("MaxCapacity", 1, disk: "V:") { yield "V:/photos/big.bin" }
+    end
+  end
+
+  # Runs +program+ in a process of its own that is unaware of sizes.
+  def unaware(program)
+    IO.popen([RbConfig.ruby, "-e", "#{UNAWARE}\nThread.abort_on_exception = true\n#{program}"], err: File::NULL, &:read)
+  end
+
+  def big_files
+    Dir.glob("V:/photos/{*,.*.keep}").select { |file| File.file?(file) && File.size(file) == 3 << 20 }
+  end
+
+  def test_a_file_that_windows_deletes_after_all_is_put_back
+    with_a_file_windows_deletes do |file|
+      File.binwrite(file, "\0" * (3 << 20))
+      said = unaware("puts FileOrganizer::Operations.trash(#{file.dump}).message")
+      puts "    #{name}: #{said}"
+
+      assert_includes said, "too big for the Recycle Bin"
+      assert_equal [file], big_files
+    end
+  end
+
   # Quitting while PowerShell is still at it must not cost the file, not even
   # one that Windows would delete.
   def test_quitting_at_any_moment_never_loses_the_file
-    with_bin("MaxCapacity", 1) do
-      [0.1, 0.4, 0.6, 0.8, 1.0, 1.2, 1.5, 2.0].each do |wait|
-        file = write("big.bin", "\0" * (3 << 20))
-        program = "require #{File.expand_path('../../lib/file_organizer', __dir__).dump}; " \
-                  "Thread.new { FileOrganizer::Trash.put(#{file.dump}) }; sleep #{wait}"
-        system(RbConfig.ruby, "-e", program, out: File::NULL, err: File::NULL)
-        sleep 1
-        left = Dir.children(@dir).select { |name| File.size(path(name)) == 3 << 20 }
-        puts "    #{name}: after #{wait} s: #{left.inspect}"
-
-        refute_empty left, "after #{wait} s"
-        left.each { |name| File.unlink(path(name)) }
+    with_a_file_windows_deletes do |file|
+      [0.1, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 1.5].each do |wait|
+        assert_survives(file, "after #{wait} s") do
+          unaware("Thread.new { FileOrganizer::Trash.put(#{file.dump}) rescue nil }; sleep #{wait}")
+        end
       end
     end
   end
 
   # The same for one that comes later, when PowerShell is running already.
   def test_quitting_during_a_later_file_never_loses_it
-    with_bin("MaxCapacity", 1) do
-      [0.0, 0.02, 0.05, 0.1, 0.2, 0.4].each do |wait|
-        first = write("first.txt")
-        file = write("big.bin", "\0" * (3 << 20))
+    with_a_file_windows_deletes do |file|
+      [0.0, 0.01, 0.02, 0.03, 0.05, 0.1, 0.4].each do |wait|
+        File.write("V:/photos/first.txt", "first\n")
         before = powershells
-        program = "require #{File.expand_path('../../lib/file_organizer', __dir__).dump}; " \
-                  "first = Queue.new; " \
-                  "Thread.new { FileOrganizer::Trash.put(#{first.dump}); first << 1; FileOrganizer::Trash.put(#{file.dump}) }; " \
-                  "first.pop; sleep #{wait}"
-        took = seconds { system(RbConfig.ruby, "-e", program, out: File::NULL, err: File::NULL) }
-        sleep 1
-        left = Dir.children(@dir).select { |name| File.size(path(name)) == 3 << 20 }
-        puts "    #{name}: after #{wait} s: #{left.inspect}, #{took.round(1)} s in all"
-
-        refute_empty left, "after #{wait} s"
+        assert_survives(file, "after #{wait} s") do
+          unaware("first = Queue.new; " \
+                  "Thread.new { FileOrganizer::Trash.put('V:/photos/first.txt'); first << 1; " \
+                  "FileOrganizer::Trash.put(#{file.dump}) rescue nil }; first.pop; sleep #{wait}")
+        end
         assert_equal before, powershells, "none stays behind"
-        left.each { |name| File.unlink(path(name)) }
       end
     end
+  end
+
+  def assert_survives(file, label)
+    File.binwrite(file, "\0" * (3 << 20))
+    took = seconds { yield }
+    sleep 1
+    puts "    #{name}: #{label}: #{big_files.inspect}, #{took.round(1)} s in all"
+    refute_empty big_files, label
+    big_files.each { |left| File.unlink(left) }
   end
 
   def on_the_network(file)
