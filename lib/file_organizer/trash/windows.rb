@@ -26,12 +26,18 @@ module FileOrganizer
       DROP_TRIES = 10
       DROP_PAUSE_SECONDS = 0.2
 
+      # Starting PowerShell takes a second or more, moving a file next to no
+      # time.
+      POWERSHELL = Standby.new { LastingProgram.new(*command) }
+
       module_function
 
       def put(path)
-        path = File.expand_path(path)
+        POWERSHELL.lend { |program| put_with(program, File.expand_path(path)) }
+      end
+
+      def put_with(program, path)
         mode = File.lstat(path).mode
-        program = SystemProgram.new(*command)
         spare = File.join(File.dirname(path), ".file_organizer-#{SecureRandom.hex(8)}.keep")
         kept = give_second_name(path, spare)
         location = recycle(program, path, kept)
@@ -47,7 +53,7 @@ module FileOrganizer
       ensure
         # As long as Windows may be at work, the second name is all that is
         # sure to be left of the file.
-        put_back(path, spare, mode) if !recycled && program&.ended? && spare && Operations.present?(spare)
+        put_back(path, spare, mode) if !recycled && !program.at_work? && spare && Operations.present?(spare)
       end
 
       # Returns whether the file has the second name now; some disks have no

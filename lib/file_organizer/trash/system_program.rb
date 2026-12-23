@@ -26,27 +26,36 @@ module FileOrganizer
         @ended = true
       end
 
-      # False while the program may still be at work. However +ask+ was left —
-      # by an error, an interrupt, or the end of its thread — the program was
-      # stopped first; this says whether that is certain to have worked.
+      # Whether the program may still be at work. However +ask+ was left — by an
+      # error, an interrupt, or the end of its thread — the program was stopped
+      # first; this is only false if that is certain to have worked.
       #
       # This is about the program itself. If it left the work to another one,
       # that would go on, so none of the programs asked may do that.
-      def ended?
-        @ended
+      def at_work?
+        !@ended
       end
 
       # Returns the answer as a Hash.
       def ask(question, timeout: TIMEOUT_SECONDS)
-        output, complaint = run(question, timeout).map { |text| text.force_encoding(Encoding::UTF_8).scrub("?") }
-        answer = parse(output)
-        return answer if answer
-
-        reason = complaint.lines.map(&:strip).reject(&:empty?).first
-        raise Failed, reason ? "the system answered: #{reason}" : "the system gave no answer"
+        output, complaint = run(question, timeout).map { |bytes| text(bytes) }
+        parse(output) || raise(Failed, no_answer(complaint))
       end
 
       private
+
+      def text(bytes)
+        bytes.dup.force_encoding(Encoding::UTF_8).scrub("?")
+      end
+
+      def no_answer(complaint)
+        reason = complaint.lines.map(&:strip).reject(&:empty?).first
+        reason ? "the system answered: #{reason}" : "the system gave no answer"
+      end
+
+      def no_time(timeout)
+        "the system did not answer within #{timeout} seconds"
+      end
 
       def parse(output)
         answer = JSON.parse(output)
@@ -112,7 +121,7 @@ module FileOrganizer
       def wait(helpers, timeout)
         return if ended_within?(timeout) && helpers.all? { |helper| helper.join(LAST_WORDS_SECONDS) }
 
-        raise Failed, "the system did not answer within #{timeout} seconds"
+        raise Failed, no_time(timeout)
       end
 
       def stop

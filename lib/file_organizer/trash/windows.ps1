@@ -1,5 +1,6 @@
-# Moves a file to the Recycle Bin. Reads { path, mustFit } as JSON from standard
-# input and answers with one line of JSON. Loaded by windows.rb.
+# Moves files to the Recycle Bin. Reads one line of JSON, { path, mustFit }, for
+# each from standard input and answers with another, until there are no more.
+# Loaded by windows.rb.
 #
 # Windows deletes a file for good when it cannot recycle it, and says nothing.
 # So the shell is made to report the file before it acts (PreDeleteItem). It says
@@ -9,12 +10,12 @@
 # another safeguard, it only goes ahead if the file is known to fit.
 #
 # All of this has to happen in this very process, not in another one started from
-# here: the file's second name is dropped once this process has ended.
+# here, and be over before it answers: then the file's second name is dropped.
 
 $ErrorActionPreference = 'Stop'
 
 function Answer($values) {
-    $json = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json $values -Compress))
+    $json = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json $values -Compress) + "`n")
     $output = [Console]::OpenStandardOutput()
     $output.Write($json, 0, $json.Length)
     $output.Flush()
@@ -160,11 +161,20 @@ namespace FileOrganizer
             SHCreateItemFromParsingName(path, IntPtr.Zero, ref id, out item);
             var sink = new Sink();
             var operation = (IFileOperation)new FileOperation();
-            operation.SetOperationFlags(Flags);
-            operation.DeleteItem(item, sink);
-            result = operation.PerformOperations();
-            aborted = operation.GetAnyOperationsAborted();
-            return sink;
+            try
+            {
+                operation.SetOperationFlags(Flags);
+                operation.DeleteItem(item, sink);
+                result = operation.PerformOperations();
+                aborted = operation.GetAnyOperationsAborted();
+                return sink;
+            }
+            finally
+            {
+                // Or else they might hold on to the folder or its disk while this waits for more.
+                Marshal.FinalReleaseComObject(operation);
+                Marshal.FinalReleaseComObject(item);
+            }
         }
     }
 }
@@ -187,28 +197,36 @@ function Fits($path) {
 
 $InUse = 0x80270027 # COPYENGINE_E_SHARING_VIOLATION_SRC
 
-try {
-    $reader = New-Object IO.StreamReader([Console]::OpenStandardInput(), (New-Object Text.UTF8Encoding($false)))
-    $question = $reader.ReadToEnd() | ConvertFrom-Json
+function Recycle($question) {
+    if (-not $reachable) { return @{ unavailable = 'this computer does not let PowerShell reach it' } }
+
     $path = $question.path
-
-    try { Add-Type -TypeDefinition $source }
-    catch { Answer @{ unavailable = 'this computer does not let PowerShell reach it' }; return }
-
     if ($question.mustFit -and -not (Fits $path)) {
-        Answer @{ unavailable = 'it may be too big for the Recycle Bin, and Windows would then delete it' }
-        return
+        return @{ unavailable = 'it may be too big for the Recycle Bin, and Windows would then delete it' }
     }
 
     $result = 0
     $aborted = $false
     $sink = [FileOrganizer.RecycleBin]::Put($path, [ref]$result, [ref]$aborted)
 
-    if ($sink.Refused) { Answer @{ unavailable = 'Windows would delete it for good instead' } }
-    elseif ($sink.Location) { Answer @{ location = $sink.Location } }
-    elseif ($sink.Deleted) { Answer @{ deleted = $true } }
-    elseif ($result -eq $InUse) { Answer @{ message = 'another program is using it' } }
-    elseif ($result -ne 0) { Answer @{ message = [Runtime.InteropServices.Marshal]::GetExceptionForHR($result).Message } }
-    else { Answer @{ message = 'Windows stopped without giving a reason' } }
+    if ($sink.Refused) { return @{ unavailable = 'Windows would delete it for good instead' } }
+    if ($sink.Location) { return @{ location = $sink.Location } }
+    if ($sink.Deleted) { return @{ deleted = $true } }
+    if ($result -eq $InUse) { return @{ message = 'another program is using it' } }
+    if ($result -ne 0) { return @{ message = [Runtime.InteropServices.Marshal]::GetExceptionForHR($result).Message } }
+    return @{ message = 'Windows stopped without giving a reason' }
 }
-catch { Answer @{ message = $_.Exception.GetBaseException().Message } }
+
+try {
+    Add-Type -TypeDefinition $source
+    $reachable = $true
+}
+catch { $reachable = $false }
+
+$reader = New-Object IO.StreamReader([Console]::OpenStandardInput(), (New-Object Text.UTF8Encoding($false)))
+while ($null -ne ($line = $reader.ReadLine())) {
+    try { $answer = Recycle ($line | ConvertFrom-Json) }
+    catch { $answer = @{ message = $_.Exception.GetBaseException().Message } }
+    $answer.more = $true
+    Answer $answer
+}

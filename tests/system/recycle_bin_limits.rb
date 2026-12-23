@@ -8,6 +8,7 @@
 # suite and only run on the throwaway computers of GitHub.
 abort "Only for the throwaway computers of GitHub: this changes the Recycle Bin." unless ENV["GITHUB_ACTIONS"]
 
+require "English"
 require_relative "../helper"
 
 class TestRecycleBinLimits < Minitest::Test
@@ -73,7 +74,52 @@ class TestRecycleBinLimits < Minitest::Test
 
       File.write(file, "keep me\n")
       assert_kept(file) # nobody has set how much fits
+      assert_equal 1, powershells, "it is still there, waiting for more"
+      assert_nothing_holds_on_to("V:")
     end
+  end
+
+  # Only then can it be checked, and a USB stick be taken out.
+  def assert_nothing_holds_on_to(disk)
+    said = IO.popen(["chkdsk", disk, "/F"], "r+", err: %i[child out]) do |io|
+      io.close_write
+      io.read
+    end
+    assert_equal 0, $CHILD_STATUS.exitstatus, said
+  end
+
+  def powershells
+    `tasklist /FI "IMAGENAME eq powershell.exe" /FO CSV /NH`.scan(/^"powershell.exe"/i).size
+  end
+
+  def seconds
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    yield
+    Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+  end
+
+  def test_only_the_first_of_several_files_has_to_wait_for_powershell
+    with_bin("NukeOnDelete", 0) do
+      files = Array.new(20) { |i| write("folder/notes #{i}.txt", "number #{i}\n") }
+      locations = []
+      times = files.map { |file| seconds { locations << Trash.put(file) } }
+      puts "    #{name}: #{times.map { |time| time.round(2) }.inspect}"
+
+      assert_equal(Array.new(20) { |i| "number #{i}\n" }, locations.map { |location| File.read(location) })
+      assert_equal(Array.new(20, 1), locations.map { |location| File.stat(location).nlink })
+      assert_equal 1, powershells
+      assert_operator times.drop(1).sum / 19, :<, 0.5
+      File.rename(path("folder"), path("other"))
+      Dir.rmdir(path("other"))
+    end
+  end
+
+  # What it knows of the settings must not be from a while ago.
+  def test_a_setting_that_changes_while_powershell_is_waiting
+    with_bin("NukeOnDelete", 0) { assert_path_exists Trash.put(write("one.txt")) }
+    with_bin("NukeOnDelete", 1) { assert_kept(write("two.txt")) }
+    with_bin("MaxCapacity", 1) { assert_kept(write("big.bin", "\0" * (3 << 20))) }
+    with_bin("NukeOnDelete", 0) { assert_path_exists Trash.put(write("four.txt")) }
   end
 
   # As on a computer whose administrator allows PowerShell only the harmless.
@@ -122,6 +168,29 @@ class TestRecycleBinLimits < Minitest::Test
         puts "    #{name}: after #{wait} s: #{left.inspect}"
 
         refute_empty left, "after #{wait} s"
+        left.each { |name| File.unlink(path(name)) }
+      end
+    end
+  end
+
+  # The same for one that comes later, when PowerShell is running already.
+  def test_quitting_during_a_later_file_never_loses_it
+    with_bin("MaxCapacity", 1) do
+      [0.0, 0.02, 0.05, 0.1, 0.2, 0.4].each do |wait|
+        first = write("first.txt")
+        file = write("big.bin", "\0" * (3 << 20))
+        before = powershells
+        program = "require #{File.expand_path('../../lib/file_organizer', __dir__).dump}; " \
+                  "first = Queue.new; " \
+                  "Thread.new { FileOrganizer::Trash.put(#{first.dump}); first << 1; FileOrganizer::Trash.put(#{file.dump}) }; " \
+                  "first.pop; sleep #{wait}"
+        took = seconds { system(RbConfig.ruby, "-e", program, out: File::NULL, err: File::NULL) }
+        sleep 1
+        left = Dir.children(@dir).select { |name| File.size(path(name)) == 3 << 20 }
+        puts "    #{name}: after #{wait} s: #{left.inspect}, #{took.round(1)} s in all"
+
+        refute_empty left, "after #{wait} s"
+        assert_equal before, powershells, "none stays behind"
         left.each { |name| File.unlink(path(name)) }
       end
     end

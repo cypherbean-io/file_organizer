@@ -17,20 +17,29 @@ class TestTrashWindows < Minitest::Test
     @bin = mkdir("bin")
   end
 
-  Program = Struct.new(:windows, :ended) do
+  # Stays at work without end if it is +stuck+.
+  Program = Struct.new(:windows, :stuck) do
     def ask(question)
       windows.call(JSON.parse(question))
     end
 
-    def ended?
-      ended
+    def at_work?
+      stuck
+    end
+
+    def waiting?
+      false
     end
   end
 
   # Moves the file to the Recycle Bin with +windows+ answering in the place of
   # Windows.
-  def put(windows, file: @file, ended: true)
-    FileOrganizer::Trash::SystemProgram.stub(:new, ->(*) { Program.new(windows, ended) }) { ask_windows(file) }
+  def put(windows, file: @file, stuck: false)
+    asking(-> { Program.new(windows, stuck) }) { ask_windows(file) }
+  end
+
+  def asking(program, &block)
+    with_constant(Windows, :POWERSHELL, FileOrganizer::Trash::Standby.new(&program), &block)
   end
 
   def ask_windows(file)
@@ -155,7 +164,7 @@ class TestTrashWindows < Minitest::Test
 
   # Then nothing may be done that relies on it having ended.
   def test_the_second_name_stays_while_windows_may_still_be_at_work
-    assert_raises(Failed) { put(->(_) { raise Failed, "stopped" }, ended: false) }
+    assert_raises(Failed) { put(->(_) { raise Failed, "stopped" }, stuck: true) }
     File.unlink(@file)
 
     kept = Dir.children(@dir) - ["bin"]
@@ -164,9 +173,10 @@ class TestTrashWindows < Minitest::Test
 
   # With a real program, which takes its time to delete the file.
   def test_a_file_survives_being_interrupted_at_any_time
-    slow = "file = JSON.parse($stdin.read)['path'].tr(92.chr, '/'); sleep 0.6; File.unlink(file); puts JSON.generate(deleted: true)"
+    slow = "file = JSON.parse($stdin.gets)['path'].tr(92.chr, '/'); sleep 0.6; File.unlink(file); puts JSON.generate(deleted: true)"
+    program = -> { FileOrganizer::Trash::LastingProgram.new(RbConfig.ruby, "-rjson", "-e", slow) }
     [0.0, 0.2, 0.5, 0.7].each do |wait|
-      Windows.stub(:command, [RbConfig.ruby, "-rjson", "-e", slow]) do
+      asking(program) do
         moving = Thread.new { ask_windows(@file) }
         moving.report_on_exception = false
         sleep wait
@@ -176,6 +186,40 @@ class TestTrashWindows < Minitest::Test
         nil
       end
       sleep 0.7
+
+      assert_untouched
+    end
+  end
+
+  # The same, once the program has been at it for a while.
+  def test_a_later_one_of_several_files_survives_being_interrupted
+    code = <<~RUBY
+      $stdin.each_line do |line|
+        file = JSON.parse(line)["path"].tr(92.chr, "/")
+        sleep 0.4 if file.end_with?("notes.txt")
+        File.unlink(file)
+        puts JSON.generate(deleted: true, more: true)
+        $stdout.flush
+      end
+    RUBY
+    program = -> { FileOrganizer::Trash::LastingProgram.new(RbConfig.ruby, "-rjson", "-e", code) }
+    [0.0, 0.2, 0.4].each do |wait|
+      asking(program) do
+        moving = Thread.new do
+          assert_raises(Unavailable) { ask_windows(write("first.txt")) }
+          File.unlink(path("first.txt"))
+          ask_windows(@file)
+        end
+        moving.report_on_exception = false
+        sleep 0.05 while moving.alive? && Dir.children(@dir).none?("first.txt")
+        sleep 0.05 while moving.alive? && Dir.children(@dir).include?("first.txt")
+        sleep wait
+        moving.kill
+        moving.join
+      rescue Unavailable
+        nil
+      end
+      sleep 0.5
 
       assert_untouched
     end

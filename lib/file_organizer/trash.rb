@@ -78,6 +78,8 @@ module FileOrganizer
 end
 
 require_relative "trash/system_program"
+require_relative "trash/lasting_program"
+require_relative "trash/standby"
 require_relative "trash/freedesktop"
 require_relative "trash/mac"
 require_relative "trash/windows"
