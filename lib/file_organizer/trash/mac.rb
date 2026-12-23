@@ -19,15 +19,15 @@ module FileOrganizer
           const input = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
           const path = $.NSString.alloc.initWithDataEncoding(input, $.NSUTF8StringEncoding);
           const url = $.NSURL.fileURLWithPathIsDirectory(path, false);
-          const location = Ref();
-          const error = Ref();
+          const location = $();
+          const error = $();
           if ($.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError(url, location, error)) {
-            return JSON.stringify({ location: ObjC.unwrap(location[0].path) });
+            return JSON.stringify({ location: ObjC.unwrap(location.path) });
           }
           return JSON.stringify({
-            domain: ObjC.unwrap(error[0].domain),
-            code: error[0].code,
-            message: ObjC.unwrap(error[0].localizedDescription),
+            domain: ObjC.unwrap(error.domain),
+            code: Number(error.code),
+            message: ObjC.unwrap(error.localizedDescription),
           });
         }
       JAVASCRIPT

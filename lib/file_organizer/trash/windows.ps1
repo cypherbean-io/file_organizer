@@ -1,9 +1,12 @@
-# Moves the file whose path comes in on standard input to the Recycle Bin, and
-# answers with one line of JSON. Loaded by windows.rb.
+# Moves a file to the Recycle Bin. Reads { path, mustFit } as JSON from standard
+# input and answers with one line of JSON. Loaded by windows.rb.
 #
 # Windows deletes a file for good when it cannot recycle it, and says nothing.
-# So the shell is made to report each file before it acts (PreDeleteItem). It
-# says then whether the file is going to the Recycle Bin, and is stopped if not.
+# So the shell is made to report the file before it acts (PreDeleteItem). It says
+# then whether the file is going to the Recycle Bin, and is stopped if not.
+#
+# It does not say so if the file is merely too big. With mustFit, for want of
+# another safeguard, it only goes ahead if the file is known to fit.
 
 $ErrorActionPreference = 'Stop'
 
@@ -17,6 +20,8 @@ function Answer($values) {
 $source = @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
 
 namespace FileOrganizer
 {
@@ -126,6 +131,22 @@ namespace FileOrganizer
         // FOFX_RECYCLEONDELETE, FOFX_EARLYFAILURE and FOFX_ADDUNDORECORD
         const uint Flags = 0x4 | 0x10 | 0x40 | 0x200 | 0x400 | 0x00080000 | 0x00100000 | 0x20000000;
 
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool GetVolumePathNameW(string path, StringBuilder root, int length);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool GetVolumeNameForVolumeMountPointW(string root, StringBuilder name, int length);
+
+        // The {...} under which the Recycle Bin of the disk has its settings.
+        public static string Volume(string path)
+        {
+            var root = new StringBuilder(1024);
+            var name = new StringBuilder(64);
+            if (!GetVolumePathNameW(path, root, root.Capacity)) return null;
+            if (!GetVolumeNameForVolumeMountPointW(root.ToString(), name, name.Capacity)) return null;
+            return Regex.Match(name.ToString(), @"\{[^}]+\}").Value;
+        }
+
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
         static extern void SHCreateItemFromParsingName(string path, IntPtr context, ref Guid id, out IShellItem item);
 
@@ -146,12 +167,35 @@ namespace FileOrganizer
 }
 '@
 
+# Whether the file is sure to fit, by the size set for the Recycle Bin of its
+# disk (in MB). A size laid down by an administrator is somewhere else.
+function Fits($path) {
+    foreach ($hive in 'HKCU:', 'HKLM:') {
+        $policy = "$hive\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer"
+        if ((Get-ItemProperty $policy -ErrorAction SilentlyContinue).RecycleBinSize -ne $null) { return $false }
+    }
+    $volume = [FileOrganizer.RecycleBin]::Volume($path)
+    if (-not $volume) { return $false }
+    $settings = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\$volume"
+    $limit = (Get-ItemProperty $settings -ErrorAction SilentlyContinue).MaxCapacity
+    if (-not $limit) { return $false }
+    return (Get-Item -LiteralPath $path -Force).Length -lt ([long]$limit * 1MB)
+}
+
+$InUse = 0x80270027 # COPYENGINE_E_SHARING_VIOLATION_SRC
+
 try {
     $reader = New-Object IO.StreamReader([Console]::OpenStandardInput(), (New-Object Text.UTF8Encoding($false)))
-    $path = $reader.ReadToEnd()
+    $question = $reader.ReadToEnd() | ConvertFrom-Json
+    $path = $question.path
 
     try { Add-Type -TypeDefinition $source }
     catch { Answer @{ unavailable = 'this computer does not let PowerShell reach it' }; return }
+
+    if ($question.mustFit -and -not (Fits $path)) {
+        Answer @{ unavailable = 'it may be too big for the Recycle Bin, and Windows would then delete it' }
+        return
+    }
 
     $result = 0
     $aborted = $false
@@ -159,7 +203,8 @@ try {
 
     if ($sink.Refused) { Answer @{ unavailable = 'Windows would delete it for good instead' } }
     elseif ($sink.Location) { Answer @{ location = $sink.Location } }
-    elseif ($sink.Deleted) { Answer @{ message = 'Windows deleted it for good, although it had announced the Recycle Bin' } }
+    elseif ($sink.Deleted) { Answer @{ deleted = $true } }
+    elseif ($result -eq $InUse) { Answer @{ message = 'another program is using it' } }
     elseif ($result -ne 0) { Answer @{ message = [Runtime.InteropServices.Marshal]::GetExceptionForHR($result).Message } }
     else { Answer @{ message = 'Windows stopped without giving a reason' } }
 }

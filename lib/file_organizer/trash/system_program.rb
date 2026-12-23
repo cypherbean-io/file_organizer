@@ -19,23 +19,30 @@ module FileOrganizer
 
       # Returns the answer as a Hash.
       def ask(command, input, timeout: TIMEOUT_SECONDS)
-        output = run(command, input, timeout)
-        answer = JSON.parse(output.force_encoding(Encoding::UTF_8).scrub("?"))
-        raise Failed, "the system gave an answer that makes no sense" unless answer.is_a?(Hash)
+        output, complaint = run(command, input, timeout).map { |text| text.force_encoding(Encoding::UTF_8).scrub("?") }
+        answer = parse(output)
+        return answer if answer
 
-        answer
-      rescue JSON::ParserError
-        raise Failed, "the system gave no answer"
+        reason = complaint.lines.map(&:strip).reject(&:empty?).first
+        raise Failed, reason ? "the system answered: #{reason}" : "the system gave no answer"
       rescue Errno::ENOENT, Errno::EACCES
         raise Unavailable, "#{File.basename(command.grep(String).first)}, which is needed to reach it, cannot be started"
       end
 
+      def parse(output)
+        answer = JSON.parse(output)
+        answer if answer.is_a?(Hash)
+      rescue JSON::ParserError
+        nil
+      end
+
+      # Returns what it wrote to its output and to its error output.
       def run(command, input, timeout)
-        Open3.popen2(*command, err: File::NULL) do |stdin, stdout, process|
-          [stdin, stdout].each(&:binmode)
-          reader = Thread.new { stdout.read }
+        Open3.popen3(*command) do |stdin, stdout, stderr, process|
+          [stdin, stdout, stderr].each(&:binmode)
+          readers = [stdout, stderr].map { |stream| Thread.new { stream.read } }
           hand_over(stdin, input)
-          next reader.value if process.join(timeout)
+          next readers.map(&:value) if process.join(timeout)
 
           Process.kill(:KILL, process.pid)
           raise Failed, "the system did not answer within #{timeout} seconds"

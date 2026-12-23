@@ -42,7 +42,7 @@ class TestTrash < Minitest::Test
   end
 
   def test_names_arrive_as_they_are_and_are_never_code
-    ["ünï côdé 日本.txt", "it's $(touch pwned) `x`.txt", "-n --help.txt", "50% & more; [1].txt", "$env:TEMP.txt"].each do |name|
+    ["ünï côdé 日本.txt", "it's $(touch pwned) `x`.txt", "-n --help.txt", "50% & more; [1].txt", "$HOME $($x) ${y}.txt"].each do |name|
       location = put(write(name, "content of #{name}"))
 
       refute_path_exists path(name)
