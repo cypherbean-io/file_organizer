@@ -31,9 +31,8 @@ module OrganizerTest
   # rightly takes for a system folder and asks about.
   SCRATCH = RbConfig::CONFIG["host_os"].match?(/darwin/i) ? "/private/tmp" : Dir.tmpdir
 
-  # Resolved, because Windows hands out the short form (RUNNER~1) of a path.
   def setup
-    @dir = File.realpath(Dir.mktmpdir("file_organizer_test", SCRATCH))
+    @dir = Dir.mktmpdir("file_organizer_test", SCRATCH)
   end
 
   def teardown

@@ -34,3 +34,6 @@ jobs:
       # The Ruby that comes with the machine: the program needs no gems.
       - run: ruby --version
       - run: ruby tests/all.rb
+      # Changes the settings of the Recycle Bin, hence only here.
+      - run: ruby tests/system/recycle_bin_limits.rb --verbose
+        if: ${{ runner.os == 'Windows' && !cancelled() }}

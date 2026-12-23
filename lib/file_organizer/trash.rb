@@ -1,0 +1,55 @@
+# frozen_string_literal: true
+
+require "rbconfig"
+
+module FileOrganizer
+  # Moves a file to the Trash of the system — the Recycle Bin on Windows —
+  # from where it can be put back. Only Operations calls this.
+  #
+  # Every system does it in its own way, each in a module of its own. What
+  # they share: a file is never deleted instead. Where there is no Trash for
+  # it, it stays where it is and Unavailable says so.
+  module Trash
+    # There is no Trash for this file. It has not been touched.
+    class Unavailable < Error; end
+
+    # It went wrong in a way that is not the system's own error.
+    class Failed < Error; end
+
+    module_function
+
+    # Returns where the file is now. Whatever the system reports, the file
+    # has to be gone from its place for this to count as done.
+    def put(path)
+      before = File.lstat(path)
+      location = system.put(File.expand_path(path))
+      raise Failed, "the system reported success, but the file is still there" if there?(path, before)
+
+      location
+    end
+
+    def system
+      case RbConfig::CONFIG["host_os"]
+      when /darwin/i then Mac
+      when /mswin|mingw|cygwin/i then Windows
+      else Freedesktop
+      end
+    end
+
+    # What people know it as.
+    def name
+      system == Windows ? "Recycle Bin" : "Trash"
+    end
+
+    def there?(path, before)
+      File.lstat(path).ino == before.ino
+    rescue Errno::ENOENT
+      false
+    end
+  end
+end
+
+require_relative "trash/system_program"
+require_relative "trash/freedesktop"
+require_relative "trash/mac"
+require_relative "trash/windows"

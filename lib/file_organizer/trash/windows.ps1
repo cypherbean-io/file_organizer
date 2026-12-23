@@ -1,0 +1,166 @@
+# Moves the file whose path comes in on standard input to the Recycle Bin, and
+# answers with one line of JSON. Loaded by windows.rb.
+#
+# Windows deletes a file for good when it cannot recycle it, and says nothing.
+# So the shell is made to report each file before it acts (PreDeleteItem). It
+# says then whether the file is going to the Recycle Bin, and is stopped if not.
+
+$ErrorActionPreference = 'Stop'
+
+function Answer($values) {
+    $json = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json $values -Compress))
+    $output = [Console]::OpenStandardOutput()
+    $output.Write($json, 0, $json.Length)
+    $output.Flush()
+}
+
+$source = @'
+using System;
+using System.Runtime.InteropServices;
+
+namespace FileOrganizer
+{
+    [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IShellItem
+    {
+        void BindToHandler(IntPtr context, ref Guid handler, ref Guid id, out IntPtr result);
+        void GetParent(out IShellItem parent);
+        void GetDisplayName(uint form, [MarshalAs(UnmanagedType.LPWStr)] out string name);
+        void GetAttributes(uint mask, out uint attributes);
+        void Compare(IShellItem other, uint hint, out int order);
+    }
+
+    [ComImport, Guid("04b0f1a7-9490-44bc-96e1-4296a31252e2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IFileOperationProgressSink
+    {
+        [PreserveSig] int StartOperations();
+        [PreserveSig] int FinishOperations(int result);
+        [PreserveSig] int PreRenameItem(uint flags, IShellItem item, [MarshalAs(UnmanagedType.LPWStr)] string name);
+        [PreserveSig] int PostRenameItem(uint flags, IShellItem item, [MarshalAs(UnmanagedType.LPWStr)] string name, int result, IShellItem created);
+        [PreserveSig] int PreMoveItem(uint flags, IShellItem item, IShellItem folder, [MarshalAs(UnmanagedType.LPWStr)] string name);
+        [PreserveSig] int PostMoveItem(uint flags, IShellItem item, IShellItem folder, [MarshalAs(UnmanagedType.LPWStr)] string name, int result, IShellItem created);
+        [PreserveSig] int PreCopyItem(uint flags, IShellItem item, IShellItem folder, [MarshalAs(UnmanagedType.LPWStr)] string name);
+        [PreserveSig] int PostCopyItem(uint flags, IShellItem item, IShellItem folder, [MarshalAs(UnmanagedType.LPWStr)] string name, int result, IShellItem created);
+        [PreserveSig] int PreDeleteItem(uint flags, IShellItem item);
+        [PreserveSig] int PostDeleteItem(uint flags, IShellItem item, int result, IShellItem created);
+        [PreserveSig] int PreNewItem(uint flags, IShellItem folder, [MarshalAs(UnmanagedType.LPWStr)] string name);
+        [PreserveSig] int PostNewItem(uint flags, IShellItem folder, [MarshalAs(UnmanagedType.LPWStr)] string name, [MarshalAs(UnmanagedType.LPWStr)] string template, uint attributes, int result, IShellItem created);
+        [PreserveSig] int UpdateProgress(uint total, uint done);
+        [PreserveSig] int ResetTimer();
+        [PreserveSig] int PauseTimer();
+        [PreserveSig] int ResumeTimer();
+    }
+
+    [ComImport, Guid("947aab5f-0a5c-4c13-b4d6-4bf7836fc9f8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IFileOperation
+    {
+        uint Advise(IFileOperationProgressSink sink);
+        void Unadvise(uint cookie);
+        void SetOperationFlags(uint flags);
+        void SetProgressMessage([MarshalAs(UnmanagedType.LPWStr)] string message);
+        void SetProgressDialog(IntPtr dialog);
+        void SetProperties(IntPtr properties);
+        void SetOwnerWindow(IntPtr window);
+        void ApplyPropertiesToItem(IShellItem item);
+        void ApplyPropertiesToItems(IntPtr items);
+        void RenameItem(IShellItem item, [MarshalAs(UnmanagedType.LPWStr)] string name, IFileOperationProgressSink sink);
+        void RenameItems(IntPtr items, [MarshalAs(UnmanagedType.LPWStr)] string name);
+        void MoveItem(IShellItem item, IShellItem folder, [MarshalAs(UnmanagedType.LPWStr)] string name, IFileOperationProgressSink sink);
+        void MoveItems(IntPtr items, IShellItem folder);
+        void CopyItem(IShellItem item, IShellItem folder, [MarshalAs(UnmanagedType.LPWStr)] string name, IFileOperationProgressSink sink);
+        void CopyItems(IntPtr items, IShellItem folder);
+        void DeleteItem(IShellItem item, IFileOperationProgressSink sink);
+        void DeleteItems(IntPtr items);
+        void NewItem(IShellItem folder, uint attributes, [MarshalAs(UnmanagedType.LPWStr)] string name, [MarshalAs(UnmanagedType.LPWStr)] string template, IFileOperationProgressSink sink);
+        [PreserveSig] int PerformOperations();
+        [return: MarshalAs(UnmanagedType.Bool)] bool GetAnyOperationsAborted();
+    }
+
+    [ComImport, Guid("3ad05575-8857-4850-9277-11b85bdb8e09")]
+    public class FileOperation { }
+
+    public class Sink : IFileOperationProgressSink
+    {
+        const int Ok = 0;
+        const int Abort = unchecked((int)0x80004004);
+        const uint RecycleIfPossible = 0x80; // TSF_DELETE_RECYCLE_IF_POSSIBLE
+
+        public bool Refused;
+        public bool Deleted;
+        public string Location;
+
+        public int PreDeleteItem(uint flags, IShellItem item)
+        {
+            if ((flags & RecycleIfPossible) != 0) return Ok;
+            Refused = true;
+            return Abort;
+        }
+
+        public int PostDeleteItem(uint flags, IShellItem item, int result, IShellItem created)
+        {
+            if (result < 0) return Ok;
+            Deleted = true;
+            if (created != null) created.GetDisplayName(0x80058000, out Location); // SIGDN_FILESYSPATH
+            return Ok;
+        }
+
+        public int StartOperations() { return Ok; }
+        public int FinishOperations(int result) { return Ok; }
+        public int PreRenameItem(uint flags, IShellItem item, string name) { return Abort; }
+        public int PostRenameItem(uint flags, IShellItem item, string name, int result, IShellItem created) { return Ok; }
+        public int PreMoveItem(uint flags, IShellItem item, IShellItem folder, string name) { return Abort; }
+        public int PostMoveItem(uint flags, IShellItem item, IShellItem folder, string name, int result, IShellItem created) { return Ok; }
+        public int PreCopyItem(uint flags, IShellItem item, IShellItem folder, string name) { return Abort; }
+        public int PostCopyItem(uint flags, IShellItem item, IShellItem folder, string name, int result, IShellItem created) { return Ok; }
+        public int PreNewItem(uint flags, IShellItem folder, string name) { return Abort; }
+        public int PostNewItem(uint flags, IShellItem folder, string name, string template, uint attributes, int result, IShellItem created) { return Ok; }
+        public int UpdateProgress(uint total, uint done) { return Ok; }
+        public int ResetTimer() { return Ok; }
+        public int PauseTimer() { return Ok; }
+        public int ResumeTimer() { return Ok; }
+    }
+
+    public static class RecycleBin
+    {
+        // FOF_SILENT, FOF_NOCONFIRMATION, FOF_ALLOWUNDO, FOF_NOCONFIRMMKDIR and FOF_NOERRORUI, then
+        // FOFX_RECYCLEONDELETE, FOFX_EARLYFAILURE and FOFX_ADDUNDORECORD
+        const uint Flags = 0x4 | 0x10 | 0x40 | 0x200 | 0x400 | 0x00080000 | 0x00100000 | 0x20000000;
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+        static extern void SHCreateItemFromParsingName(string path, IntPtr context, ref Guid id, out IShellItem item);
+
+        public static Sink Put(string path, out int result, out bool aborted)
+        {
+            Guid id = typeof(IShellItem).GUID;
+            IShellItem item;
+            SHCreateItemFromParsingName(path, IntPtr.Zero, ref id, out item);
+            var sink = new Sink();
+            var operation = (IFileOperation)new FileOperation();
+            operation.SetOperationFlags(Flags);
+            operation.DeleteItem(item, sink);
+            result = operation.PerformOperations();
+            aborted = operation.GetAnyOperationsAborted();
+            return sink;
+        }
+    }
+}
+'@
+
+try {
+    $reader = New-Object IO.StreamReader([Console]::OpenStandardInput(), (New-Object Text.UTF8Encoding($false)))
+    $path = $reader.ReadToEnd()
+
+    try { Add-Type -TypeDefinition $source }
+    catch { Answer @{ unavailable = 'this computer does not let PowerShell reach it' }; return }
+
+    $result = 0
+    $aborted = $false
+    $sink = [FileOrganizer.RecycleBin]::Put($path, [ref]$result, [ref]$aborted)
+
+    if ($sink.Refused) { Answer @{ unavailable = 'Windows would delete it for good instead' } }
+    elseif ($sink.Location) { Answer @{ location = $sink.Location } }
+    elseif ($sink.Deleted) { Answer @{ message = 'Windows deleted it for good, although it had announced the Recycle Bin' } }
+    elseif ($result -ne 0) { Answer @{ message = [Runtime.InteropServices.Marshal]::GetExceptionForHR($result).Message } }
+    else { Answer @{ message = 'Windows stopped without giving a reason' } }
+}
+catch { Answer @{ message = $_.Exception.GetBaseException().Message } }
