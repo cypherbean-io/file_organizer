@@ -46,6 +46,9 @@ module FileOrganizer
       UNAUTHORIZED = "Not authorized. Open the address that file_organizer printed in your terminal " \
                      "— it carries the one-time key for this session."
 
+      # An extra copy was to go, but none is known to stay.
+      class NoCopyStays < Error; end
+
       def initialize(session:, token:, hosts:, origin:, on_quit: nil)
         @session = session
         @token = token
@@ -286,9 +289,6 @@ module FileOrganizer
       # the page. Folders that are not there are only created for a request
       # that names them; until then the answer says which they are.
       #
-      # A file selected because it is an extra copy comes with the ids of the
-      # +copies+ that stay behind. If none of them is there any more, this is
-      # the last one, and nobody has agreed to moving that.
       def transfer(request, operation)
         with_file(request) do |info, generation|
           next transfer_file(request, operation, info, generation) if operation == :copy
@@ -298,8 +298,7 @@ module FileOrganizer
       end
 
       def transfer_file(request, operation, info, generation)
-        return no_copy_stays if request.json.key?("copies") && !@session.copy_stays?(info, request.json["copies"])
-
+        copy_that_stays(request, info)
         destination = request.string("destination").to_s
         return failure("A destination folder is required.") if destination.empty?
 
@@ -334,9 +333,26 @@ module FileOrganizer
       # page then offers to delete it for good, in a request of its own.
       def trash(request)
         with_file(request) do |info, generation|
-          result = @session.taking_away(info) { Operations.trash(info.path, dry_run: @session.dry_run?) }
-          report(result, generation)
+          @session.taking_away(info) do
+            copy = copy_that_stays(request, info)
+            # It may have had to wait for another file to be gone.
+            result = Operations.trash(info.path, dry_run: @session.dry_run?) do
+              raise NoCopyStays if copy && !@session.still_stays?(info, copy)
+            end
+            report(result, generation, "note" => result.note == true)
+          end
         end
+      end
+
+      # A file selected because it is an extra copy comes with the ids of the
+      # +copies+ that stay behind. If none of them is there any more, this is
+      # the last one, and nobody has agreed to moving that. Returns the one
+      # that stays, or nil if it is about no copies. To be asked inside
+      # +taking_away+.
+      def copy_that_stays(request, info)
+        return unless request.json.key?("copies")
+
+        @session.copy_that_stays(info, request.json["copies"]) || raise(NoCopyStays)
       end
 
       # The typed confirmation is enforced here, not only in the page: nothing
@@ -418,6 +434,8 @@ module FileOrganizer
         return missing_file if lookup.info.nil?
 
         yield lookup.info, lookup.generation
+      rescue NoCopyStays
+        no_copy_stays
       end
 
       def no_copy_stays

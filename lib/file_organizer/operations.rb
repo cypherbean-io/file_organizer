@@ -40,8 +40,9 @@ module FileOrganizer
     # already there. Both are set on the :ready result of a check. A copy or
     # move that went ahead (or, in a dry run, would have) says where to in
     # +target+ too. +folders+ are the folders that have to be created first,
-    # outermost first.
-    Result = Struct.new(:status, :path, :message, :target, :exists, :folders, keyword_init: true) do
+    # outermost first. +note+ is set if the message is worth reading although
+    # all went well.
+    Result = Struct.new(:status, :path, :message, :target, :exists, :folders, :note, keyword_init: true) do
       def ok?
         status == :ok
       end
@@ -143,17 +144,19 @@ module FileOrganizer
 
     # --- trash and delete -----------------------------------------------------
 
-    # Never deletes anything: where there is no Trash the file stays.
-    def trash(path, dry_run: false)
+    # Never deletes anything: where there is no Trash the file stays. The block
+    # is called right before the file goes; if it raises, the file stays, too.
+    def trash(path, dry_run: false, &before)
       return mistakable(path) if mistakable?(path)
 
       name = File.basename(path)
       return preview(path, "move #{name} to the #{Trash.name}") if dry_run
 
-      Trash.put(path)
+      Trash.put(path, &before)
       success(nil, "Moved #{name} to the #{Trash.name}.")
     rescue Trash::Incomplete => e
-      success(nil, text("Moved ", name, " to the #{Trash.name}, but ", e.message, "."))
+      message = text("Moved ", name, " to the #{Trash.name}, but ", e.message, ".")
+      Result.new(status: :ok, message: message, note: true)
     rescue Trash::Unavailable => e
       message = text(name, " cannot go to the #{Trash.name}: ", e.message, ".")
       Result.new(status: :no_trash, path: path, message: message)

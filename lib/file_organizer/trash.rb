@@ -19,16 +19,39 @@ module FileOrganizer
     # The file is in the Trash, but something of it was left behind.
     class Incomplete < Error; end
 
+    TURN = Mutex.new
+
     module_function
 
     # Returns where the file is now. Whatever the system reports, the file
     # has to be gone from its place for this to count as done.
+    #
+    # One file goes after the other, whichever tab it comes from: that there
+    # is room for it in the Recycle Bin has to hold until it is there. It can
+    # have to wait for that, so whatever is to be true of it is looked at once
+    # it is its turn. The block is called then, too; if it raises, the file
+    # stays.
     def put(path)
-      before = File.lstat(path)
-      location = undisturbed { system.put(path) }
-      raise Failed, "the system reported success, but the file is still there" if there?(path, before)
+      undisturbed do
+        in_turn do
+          yield if block_given?
+          before = File.lstat(path)
+          location = system.put(path)
+          raise Failed, "the system reported success, but the file is still there" if there?(path, before)
 
-      location
+          location
+        end
+      end
+    end
+
+    # Nobody has to wait who is to stop.
+    def in_turn
+      Thread.handle_interrupt(Object => :on_blocking) { TURN.lock }
+      begin
+        yield
+      ensure
+        TURN.unlock
+      end
     end
 
     # Runs the block so that it can finish what it has begun, or undo it,
@@ -78,6 +101,8 @@ module FileOrganizer
 end
 
 require_relative "trash/system_program"
+require_relative "trash/lasting_program"
+require_relative "trash/standby"
 require_relative "trash/freedesktop"
 require_relative "trash/mac"
 require_relative "trash/windows"

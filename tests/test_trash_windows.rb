@@ -17,20 +17,29 @@ class TestTrashWindows < Minitest::Test
     @bin = mkdir("bin")
   end
 
-  Program = Struct.new(:windows, :ended) do
+  # Stays at work without end if it is +stuck+.
+  Program = Struct.new(:windows, :stuck) do
     def ask(question)
-      windows.call(JSON.parse(question))
+      windows.call(question)
     end
 
-    def ended?
-      ended
+    def at_work?
+      stuck
+    end
+
+    def waiting?
+      false
     end
   end
 
   # Moves the file to the Recycle Bin with +windows+ answering in the place of
   # Windows.
-  def put(windows, file: @file, ended: true)
-    FileOrganizer::Trash::SystemProgram.stub(:new, ->(*) { Program.new(windows, ended) }) { ask_windows(file) }
+  def put(windows, file: @file, stuck: false)
+    asking(-> { Program.new(windows, stuck) }) { ask_windows(file) }
+  end
+
+  def asking(program, &block)
+    with_constant(Windows, :POWERSHELL, FileOrganizer::Trash::Standby.new(&program), &block)
   end
 
   def ask_windows(file)
@@ -63,7 +72,8 @@ class TestTrashWindows < Minitest::Test
       { "deleted" => true }
     end
 
-    assert_raises(Unavailable) { put(deletes) }
+    error = assert_raises(Unavailable) { put(deletes) }
+    assert_includes error.message, "would have deleted it"
     assert_untouched
   end
 
@@ -108,20 +118,123 @@ class TestTrashWindows < Minitest::Test
     assert_includes error.message, kept.first
   end
 
-  # Some disks do not know second names. Then Windows is only asked to go
-  # ahead if the file is sure to fit.
-  def test_without_a_second_name_the_file_has_to_be_known_to_fit
-    asked = nil
-    answers = lambda do |question|
-      asked = question
-      { "unavailable" => "it may be too big" }
+  # Some disks do not know second names.
+  def test_a_file_without_a_second_name_can_go_too
+    File.stub(:link, ->(*) { raise Errno::EINVAL }) { assert_equal "keep me\n", File.read(put(->(_) { recycled })) }
+  end
+
+  # It goes by the settings of the Recycle Bin from when it was started, and
+  # ends if they have changed since.
+  def test_a_powershell_that_is_outdated_is_followed_by_a_new_one
+    asked = []
+    changed = lambda do |question|
+      asked << question
+      asked.size == 1 ? { "outdated" => true } : recycled
     end
 
-    File.stub(:link, ->(*) { raise Errno::EINVAL }) { assert_raises(Unavailable) { put(answers) } }
-    assert_equal true, asked["mustFit"]
+    assert_equal "keep me\n", File.read(put(changed))
+    assert_equal 2, asked.size
+    assert_equal(*asked)
+  end
 
-    assert_raises(Unavailable) { put(answers) }
-    assert_equal false, asked["mustFit"]
+  # As when somebody keeps changing them.
+  def test_settings_that_change_again_and_again_are_not_waited_for
+    asked = 0
+    error = assert_raises(Failed) { put(->(_) { (asked += 1) && { "outdated" => true } }) }
+
+    assert_equal 2, asked
+    assert_includes error.message, "settings"
+    assert_untouched
+  end
+
+  # Two at once could both find room for their file where there is only room
+  # for one, and Windows would then delete older files.
+  def test_only_one_file_at_a_time_is_looked_at_and_moved
+    files = Array.new(6) { |i| write("tab#{i}.txt") }
+    at_once = most = 0
+    busy = lambda do |_|
+      most = [most, at_once += 1].max
+      sleep 0.02
+      at_once -= 1
+      { "unavailable" => "full" }
+    end
+    with_windows(busy) do
+      files.map { |file| Thread.new { assert_raises(Unavailable) { FileOrganizer::Trash.put(file) } } }.each(&:join)
+    end
+
+    assert_equal 1, most
+  end
+
+  def with_windows(windows, &block)
+    asking(-> { Program.new(windows) }) { FileOrganizer::Trash.stub(:system, Windows, &block) }
+  end
+
+  # Runs the block while the file waits for its turn, with the thread that
+  # moves it, and returns what Windows was asked about it.
+  def while_it_waits
+    write("first.txt")
+    first = Queue.new
+    go_on = Queue.new
+    asked = nil
+    windows = lambda do |question|
+      next (asked = question) && recycled unless question["path"].end_with?("first.txt")
+
+      first.push(1)
+      go_on.pop
+      { "unavailable" => "full" }
+    end
+    with_windows(windows) do
+      before = Thread.new { assert_raises(Unavailable) { FileOrganizer::Trash.put(path("first.txt")) } }
+      first.pop
+      moving = Thread.new { FileOrganizer::Trash.put(@file) }
+      sleep 0.3
+      yield moving
+      go_on.push(1)
+      [before, moving].each(&:join)
+    end
+    File.unlink(path("first.txt"))
+    asked
+  end
+
+  def test_a_file_that_is_stopped_while_it_waits_is_left_alone
+    asked = while_it_waits { |moving| assert moving.kill.join(2), "it goes on waiting" }
+
+    assert_nil asked
+    assert_untouched
+  end
+
+  def test_a_file_that_grows_while_it_waits_is_looked_at_anew
+    asked = while_it_waits { File.write(@file, "x" * 5000) }
+
+    assert_equal 5000, asked["size"]
+  end
+
+  def test_a_file_that_is_saved_anew_while_it_waits_goes_as_it_is_then
+    while_it_waits { File.rename(write("new.txt", "newer\n"), @file) }
+
+    assert_equal "newer\n", File.read(File.join(@bin, "$R1.txt"))
+    assert_equal ["bin"], Dir.children(@dir)
+  end
+
+  def test_the_turn_passes_on_from_whoever_is_stopped
+    started = Queue.new
+    waits = ->(_) { Thread.handle_interrupt(Object => :immediate) { started.push(1) && sleep } }
+    with_windows(waits) do
+      moving = Thread.new { FileOrganizer::Trash.put(@file) }
+      started.pop
+      moving.kill.join
+    end
+
+    assert_untouched
+    assert_equal "keep me\n", File.read(Thread.new { put(->(_) { recycled }) }.join(2).value)
+  end
+
+  # How much is in the Recycle Bin already is for Windows to say.
+  def test_windows_is_told_how_big_the_file_is
+    asked = nil
+    put(->(question) { (asked = question) && recycled })
+
+    assert_equal 8, asked["size"]
   end
 
   # What Ruby does on Windows, where the protection belongs to the file and
@@ -155,7 +268,7 @@ class TestTrashWindows < Minitest::Test
 
   # Then nothing may be done that relies on it having ended.
   def test_the_second_name_stays_while_windows_may_still_be_at_work
-    assert_raises(Failed) { put(->(_) { raise Failed, "stopped" }, ended: false) }
+    assert_raises(Failed) { put(->(_) { raise Failed, "stopped" }, stuck: true) }
     File.unlink(@file)
 
     kept = Dir.children(@dir) - ["bin"]
@@ -164,9 +277,10 @@ class TestTrashWindows < Minitest::Test
 
   # With a real program, which takes its time to delete the file.
   def test_a_file_survives_being_interrupted_at_any_time
-    slow = "file = JSON.parse($stdin.read)['path'].tr(92.chr, '/'); sleep 0.6; File.unlink(file); puts JSON.generate(deleted: true)"
+    slow = "file = JSON.parse($stdin.gets)['path'].tr(92.chr, '/'); sleep 0.6; File.unlink(file); puts JSON.generate(deleted: true)"
+    program = -> { FileOrganizer::Trash::LastingProgram.new(RbConfig.ruby, "-rjson", "-e", slow) }
     [0.0, 0.2, 0.5, 0.7].each do |wait|
-      Windows.stub(:command, [RbConfig.ruby, "-rjson", "-e", slow]) do
+      asking(program) do
         moving = Thread.new { ask_windows(@file) }
         moving.report_on_exception = false
         sleep wait
@@ -179,6 +293,66 @@ class TestTrashWindows < Minitest::Test
 
       assert_untouched
     end
+  end
+
+  # The same, once the program has been at it for a while.
+  def test_a_later_one_of_several_files_survives_being_interrupted
+    code = <<~RUBY
+      $stdin.each_line do |line|
+        file = JSON.parse(line)["path"].tr(92.chr, "/")
+        sleep 0.4 if file.end_with?("notes.txt")
+        File.unlink(file)
+        puts JSON.generate(deleted: true, number: JSON.parse(line)["number"], more: true)
+        $stdout.flush
+      end
+    RUBY
+    program = -> { FileOrganizer::Trash::LastingProgram.new(RbConfig.ruby, "-rjson", "-e", code) }
+    [0.0, 0.2, 0.4].each do |wait|
+      asking(program) do
+        moving = Thread.new do
+          assert_raises(Unavailable) { ask_windows(write("first.txt")) }
+          File.unlink(path("first.txt"))
+          ask_windows(@file)
+        end
+        moving.report_on_exception = false
+        sleep 0.05 while moving.alive? && Dir.children(@dir).none?("first.txt")
+        sleep 0.05 while moving.alive? && Dir.children(@dir).include?("first.txt")
+        sleep wait
+        moving.kill
+        moving.join
+      rescue Unavailable
+        nil
+      end
+      sleep 0.5
+
+      assert_untouched
+    end
+  end
+
+  # Or else the second name would be dropped while Windows is still at work.
+  def test_an_answer_about_another_file_does_not_cost_this_one
+    code = <<~RUBY
+      $stdout.sync = true
+      $stdin.each_line do |line|
+        file, number = JSON.parse(line).values_at("path", "number")
+        file = file.tr(92.chr, "/")
+        answer = JSON.generate(message: "in use", number: number, more: true)
+        puts answer
+        next puts(answer) if file.end_with?("first.txt")
+        sleep 0.5
+        File.unlink(file)
+      end
+    RUBY
+    write("first.txt")
+    asking(-> { FileOrganizer::Trash::LastingProgram.new(RbConfig.ruby, "-rjson", "-e", code) }) do
+      assert_raises(Failed) { ask_windows(path("first.txt")) }
+      sleep 0.2
+      assert_raises(Failed) { ask_windows(@file) }
+    end
+    sleep 0.7
+    File.unlink(path("first.txt"))
+
+    assert_untouched
   end
 
   # Whatever it is doing at that moment, apart from waiting for Windows, it

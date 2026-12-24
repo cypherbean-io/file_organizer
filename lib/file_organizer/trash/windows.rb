@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "json"
 require "securerandom"
 
 module FileOrganizer
@@ -11,7 +10,8 @@ module FileOrganizer
     # Windows deletes a file for good when it cannot recycle it, and says
     # nothing. Two things keep that from happening: windows.ps1 stops it
     # where it knows beforehand, and the file has a second name until it has
-    # been seen in the Recycle Bin.
+    # been seen in the Recycle Bin. Only the first protects the files that are
+    # in there already.
     module Windows
       SCRIPT = File.expand_path("windows.ps1", __dir__)
 
@@ -26,28 +26,33 @@ module FileOrganizer
       DROP_TRIES = 10
       DROP_PAUSE_SECONDS = 0.2
 
+      # Starting PowerShell takes far longer than moving a file.
+      POWERSHELL = Standby.new { LastingProgram.new(*command) }
+
       module_function
 
       def put(path)
         path = File.expand_path(path)
-        mode = File.lstat(path).mode
-        program = SystemProgram.new(*command)
+        stat = File.lstat(path)
+        mode = stat.mode
         spare = File.join(File.dirname(path), ".file_organizer-#{SecureRandom.hex(8)}.keep")
         kept = give_second_name(path, spare)
-        location = recycle(program, path, kept)
-        return location unless kept
-        raise Failed, "it is not where Windows says" unless same_file?(location, spare)
+        POWERSHELL.lend do |program|
+          location = recycle(program, path, stat.size, kept)
+          return location unless kept
+          raise Failed, "it is not where Windows says" unless same_file?(location, spare)
 
-        recycled = true
-        unless drop(spare, location, mode)
-          raise Incomplete, "a second name for it, #{File.basename(spare)}, could not be removed from its folder"
+          recycled = true
+          unless drop(spare, location, mode)
+            raise Incomplete, "a second name for it, #{File.basename(spare)}, could not be removed from its folder"
+          end
+
+          location
+        ensure
+          # As long as Windows may be at work, the second name is all that is
+          # sure to be left of the file.
+          put_back(path, spare, mode) if !recycled && !program.at_work? && Operations.present?(spare)
         end
-
-        location
-      ensure
-        # As long as Windows may be at work, the second name is all that is
-        # sure to be left of the file.
-        put_back(path, spare, mode) if !recycled && program&.ended? && spare && Operations.present?(spare)
       end
 
       # Returns whether the file has the second name now; some disks have no
@@ -63,11 +68,17 @@ module FileOrganizer
         false
       end
 
-      def recycle(program, path, kept)
-        answer = program.ask(JSON.generate("path" => path.tr("/", "\\"), "mustFit" => !kept))
+      # The shell goes by the settings of the Recycle Bin from when PowerShell
+      # was started. Once they have changed, that does nothing any more but say
+      # that it is outdated, and end.
+      def recycle(program, path, size, kept)
+        question = { "path" => path.tr("/", "\\"), "size" => size }
+        answer = program.ask(question)
+        answer = program.ask(question) if answer["outdated"]
+        raise Failed, "somebody is changing the settings of the Recycle Bin" if answer["outdated"]
         return answer["location"].tr("\\", "/") if answer["location"]
         raise Unavailable, answer["unavailable"] if answer["unavailable"]
-        raise Unavailable, "it is too big for the Recycle Bin" if answer["deleted"] && kept
+        raise Unavailable, "Windows would have deleted it for good" if answer["deleted"] && kept
         raise Failed, "Windows deleted it for good" if answer["deleted"]
 
         raise Failed, answer["message"] || "Windows gave no reason"

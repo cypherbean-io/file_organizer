@@ -19,7 +19,7 @@ module FileOrganizer
       # one would never be done.
       MAX_CHECKSUMS = MAX_ENTRIES
 
-      # How many ids +copy_stays?+ looks at, since each one takes a look at the
+      # How many ids +copy_that_stays+ looks at, since each one takes a look at the
       # disk. The page sends no more than that.
       MAX_COPIES = 20
 
@@ -221,38 +221,51 @@ module FileOrganizer
           groups: Duplicates.groups(candidates) { |info| known[info] } }
       end
 
-      # Whether one of the files +ids+ stand for has, at this moment, the same
-      # content as +info+ without being that file under another name. Goes by
-      # remembered checksums: a file that has changed since it was read, or
-      # that never was, is not known to be a copy of anything.
+      # Returns one of the files +ids+ stand for that has, at this moment, the
+      # same content as +info+ without being that file under another name. A file
+      # that has changed since its checksum was remembered, or that was never
+      # read, is not known to be a copy of anything. For one that is, the two
+      # are compared byte by byte: a checksum is remembered against the size
+      # and the dates of a file, and not every change shows in those.
       #
       # A file that is leaving does not stay. Asked inside +taking_away+, two
       # requests cannot each rely on the file the other one moves: either this
       # one sees that the other file is leaving, or it looks for it only once
       # it has left.
-      def copy_stays?(info, ids)
+      def copy_that_stays(info, ids)
         digest = @lock.synchronize { recall(info.content_key) }
-        return false unless digest && ids.is_a?(Array)
+        return unless digest && ids.is_a?(Array)
 
-        ids.first(MAX_COPIES).any? do |id|
+        ids.first(MAX_COPIES).each do |id|
           other = find(id)
-          next false if other.nil? || other.path == info.path || (info.inode && info.inode == other.inode)
+          next if other.nil? || other.path == info.path || (info.inode && info.inode == other.inode)
+          next unless stays_as_it_is?(other) && @lock.synchronize { recall(other.content_key) } == digest
 
-          next false if @lock.synchronize { @leaving.key?(other.path) }
-
-          @lock.synchronize { recall(FileInfo.new(other.path).content_key) } == digest
-        rescue SystemCallError
-          false
+          return other if same_bytes?(info, other) && still_stays?(info, other)
+        rescue SystemCallError, IOError
+          next
         end
+        nil
+      end
+
+      # Whether what +copy_that_stays+ found still holds, without reading the
+      # files again.
+      def still_stays?(info, other)
+        stays_as_it_is?(other) && unchanged?(info)
+      rescue SystemCallError
+        false
       end
 
       # Runs the block, which is about to move or delete +info+, and counts the
-      # file as leaving until that is done.
+      # file as leaving until that is done: the file itself, by whatever name
+      # and path it is asked for meanwhile, and whatever is at its path, should
+      # another program save it anew.
       def taking_away(info)
-        @lock.synchronize { @leaving[info.path] += 1 }
+        marks = marks_of(info)
+        @lock.synchronize { marks.each { |mark| @leaving[mark] += 1 } }
         yield
       ensure
-        @lock.synchronize { @leaving.delete(info.path) if (@leaving[info.path] -= 1).zero? }
+        @lock.synchronize { marks.each { |mark| @leaving.delete(mark) if (@leaving[mark] -= 1).zero? } }
       end
 
       # Tells long-running work (a checksum of a huge file) to give up: the
@@ -266,6 +279,27 @@ module FileOrganizer
       end
 
       private
+
+      # Files that turn out to differ had a checksum that was out of date.
+      def same_bytes?(info, other)
+        same = SafeFile.same_content?(info.path, other.path, stop: -> { stopped? })
+        @lock.synchronize { [info, other].each { |file| @checksums.delete(file.content_key) } } if same == false
+        same
+      end
+
+      # In this order: see +copy_that_stays+.
+      def stays_as_it_is?(info)
+        @lock.synchronize { marks_of(info).none? { |mark| @leaving.key?(mark) } } && unchanged?(info)
+      end
+
+      # What a file is recognised by among those that are leaving.
+      def marks_of(info)
+        [info.path, info.inode].compact
+      end
+
+      def unchanged?(info)
+        FileInfo.new(info.path).content_key == info.content_key
+      end
 
       # Makes room for one more checksum. Call with the lock held.
       def remember(key, digest)

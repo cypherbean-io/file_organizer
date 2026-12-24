@@ -106,9 +106,10 @@ The page shows the whole folder at once:
 - **Act** — open, rename, copy, move, move to the Trash and delete, with the same rules and
   confirmations as the terminal interface.
 - **Select several files** — tick their boxes, in the list or in the gallery,
-  to copy or move them to one folder together. Shift-click takes a range, and
-  “Select all shown” (`a`) follows the filter and the category. Files whose
-  name is already taken there are skipped and named, never overwritten.
+  to copy or move them to one folder, or to move them to the Trash, together.
+  Shift-click takes a range, and “Select all shown” (`a`) follows the filter
+  and the category. Files whose name is already taken there are skipped and
+  named, never overwritten, and so are files that have no Trash.
 - **Find duplicates** — lists the files of the folder that have the same
   content, whatever they are called, in groups. “Select extra copies” (`a`)
   selects all but the oldest of each group, to be moved out of the way
@@ -167,29 +168,33 @@ created/modified/accessed times, hidden/executable/symlink status.
   that name is refused outright rather than confirmed.
 - **Several files at once are several single ones.** The GUI sends each
   selected file as a request of its own, so every one of them passes the same
-  checks as if it had been moved or copied alone. The files are listed before
-  it starts. It never sends the confirmation to overwrite with them: a file
-  whose name is taken stays where it is and is named afterwards. Agreeing to
-  new folders holds until the first file is there; if they are missing again
-  after that, you are asked again. Opening, renaming, checksums, the Trash and deleting
-  are refused while files are selected, so that none of them can apply to a
-  file you did not mean.
+  checks as if it had been moved, copied or put into the Trash alone. The files
+  are listed before it starts. It never sends the confirmation to overwrite or
+  to delete for good with them: a file whose name is taken, or that has no
+  Trash, stays where it is and is named afterwards. Agreeing to new folders
+  holds until the first file is there; if they are missing again after that,
+  you are asked again. Opening, renaming, checksums and deleting for good are
+  refused while files are selected, so that none of them can apply to a file
+  you did not mean.
 - **Duplicates are only pointed out.** Files count as duplicates when their
   SHA-256 checksums are the same, never by name, date or size alone. Looking
   for them changes no file, and works in read-only mode. Which file of a group
   to keep is only a suggestion: the oldest, and of the same age the one with
   the shortest name. In the list of duplicates, the key and the button that
   select every file leave that one out. When a file was selected while another
-  copy was not, the program looks for that other copy right before it moves
-  the file: should it be gone, changed or on its way elsewhere itself by then,
-  the file is not moved and the batch ends. The page also unselects such files
-  on every reload and every search, and says which. Selecting every copy by
-  hand remains possible. All of this goes by the size and the dates of the
-  files, as does everything remembered about their content; a program that
-  writes to a file without either changing goes unnoticed until the next
-  search. Every search reads the files anew, unless it goes on from one that
-  was stopped. Links, empty files and further names of the same file (hard
-  links) are left out, as removing them would free nothing.
+  copy was not, the program looks for that other copy right before it moves the
+  file, to a folder or to the Trash, and compares the two byte by byte: should
+  the copy be gone, changed or on its way elsewhere itself by then, the file is
+  not moved and the batch ends. If the file has to wait after that, because
+  another tab is moving one to the Trash, the size and the dates of both are
+  looked at once more when it is its turn. The page also unselects such files on every
+  reload and every search, and says which. Selecting every copy by hand remains
+  possible. What the page shows in between goes by the size and the dates of
+  the files; a program that writes to a file without either changing goes
+  unnoticed there until the next search, but not when a file is moved. Every
+  search reads the files anew, unless it goes on from one that was stopped.
+  Links, empty files and further names of the same file (hard links) are left
+  out, as removing them would free nothing.
 - **Renames cannot clobber.** The new name is staked out with `link(2)`,
   which fails if the name is taken, before the old one is dropped — so a
   file that appears between the check and the rename is not destroyed. A
@@ -239,16 +244,25 @@ created/modified/accessed times, hidden/executable/symlink status.
   that comes with them (`osascript`, `powershell.exe`), started by its full
   path so that nothing else of that name is run. The file's path is handed
   over on standard input, as data; the command is always the same.
-- **Windows is not trusted to recycle** — it deletes a file for good, without
-  a word, when the Recycle Bin cannot take it. It is made to say beforehand
-  whether the file would be recycled, and stopped if not. Since it gets that
-  wrong for files that are too big, the file also has a second name in its
-  folder (`.file_organizer-….keep`, a hard link) until it has been seen in the
-  Recycle Bin; if Windows deleted it, it gets its old name back. That holds
-  when the program is stopped in the middle, too: PowerShell is stopped first,
-  and unless it is certain to have ended the second name stays. On disks that
-  know no second names, such as exFAT ones, a file only goes if it is sure to
-  fit.
+- **Windows is not trusted to recycle** — it deletes a file for good, without a
+  word, when the Recycle Bin cannot take it, and deletes the oldest ones in
+  there when it holds too much. So the program looks beforehand how much the
+  Recycle Bin of the disk holds and how much it may, as set by you or laid down
+  by an administrator. A file only goes if there is known to be room for it, and
+  only one at a time, whichever tab it comes from. What another program puts in
+  there within the same few seconds can go unnoticed; then Windows may still
+  delete the oldest ones. Windows is made to say, too, whether the file would be
+  recycled, and stopped if not. And since it says so of files that it then
+  deletes, the file has a second name in its folder (`.file_organizer-….keep`, a
+  hard link) until it has been seen in the Recycle Bin; if Windows deleted it,
+  it gets its old name back. (Some disks, such as exFAT ones, know no second
+  names. There, only the look beforehand protects the file.) The second name is
+  only touched once PowerShell has reported to be done with this very file. That
+  holds when the program is stopped in the middle, too: PowerShell is stopped
+  first, and unless it is certain to have ended the second name stays. Starting
+  PowerShell takes far longer than moving a file, so it then waits for more
+  files. It is ended after half a minute without any, when the settings of the
+  Recycle Bin change, and when the program ends.
 - **No file is mistaken for its neighbour** — Windows drops a dot or a space at
   the end of a name, so that whatever is asked for a file called `notes.txt.`
   would happen to `notes.txt`. Such a file is not listed there, and it is not
@@ -381,6 +395,8 @@ lib/file_organizer/trash/freedesktop.rb      Linux: the Trash that desktops shar
 lib/file_organizer/trash/mac.rb              macOS: through osascript
 lib/file_organizer/trash/windows.rb          Windows: through PowerShell and windows.ps1
 lib/file_organizer/trash/system_program.rb   Asking a program of the system
+lib/file_organizer/trash/lasting_program.rb  Asking one that stays for more questions
+lib/file_organizer/trash/standby.rb          Keeping such a program for a while
 lib/file_organizer/recent_folders.rb   The last copy and move destinations
 lib/file_organizer/actions.rb          The prompts and confirmations around them
 lib/file_organizer/metadata/binary.rb        Bounds-checked binary readers

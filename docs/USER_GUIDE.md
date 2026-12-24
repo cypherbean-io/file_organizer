@@ -358,14 +358,17 @@ while you work — closing it stops the program.
 
 ### Selecting several files
 
-To copy or move several files to one folder together:
+To copy or move several files to one folder, or move them to the Trash,
+together:
 
 1. Tick the box beside each file, in the list or on its gallery tile.
    Shift-click a second box to take everything between the two. **Select all
    shown** (or `a`) follows the filter and the category, so clicking
    **Images** and pressing `a` selects every image.
-2. Click **Copy to…** or **Move to…** above the list, or press `c` or `m`.
-3. Check the list of files, choose the folder, and confirm.
+2. Click **Copy to…**, **Move to…** or **Move to Trash** (**Move to Recycle
+   Bin** on Windows) above the list, or press `c`, `m` or `d`.
+3. Check the list of files, choose the folder unless it's the Trash, and
+   confirm.
 
 Good to know:
 
@@ -374,10 +377,13 @@ Good to know:
 - If the folder already has a file of the same name, yours is **skipped**,
   not replaced. Files that were skipped or failed are listed at the end and
   stay selected. To replace one, clear the selection and move it on its own.
+- Files that the **Trash can't take**, for example on a USB stick or because the
+  Recycle Bin is full, stay where they are and are listed at the end. Several
+  files are never deleted for good together; you can do that one file at a time.
 - **Stop** (or `Esc`) ends it after the current file. Files that were already
   moved stay moved.
-- Open, Rename, Checksum, Move to Trash and Delete permanently work on one file
-  at a time, so they are switched off until you clear the selection.
+- Open, Rename, Checksum and Delete permanently work on one file at a time, so
+  they are switched off until you clear the selection.
 - Symbolic links can't be copied or moved, so they have no box. With
   `--read-only` there are no boxes at all. Opening another folder clears the
   selection.
@@ -397,8 +403,9 @@ To clear out the copies:
    this decides which name and date you keep, along with things stored beside
    the content, such as permissions and Finder tags.
 2. Look through the selection and change it as you like.
-3. Click **Move to…** (or press `m`) and choose a folder for them, for example
-   a new one called `Duplicates`. Look at them there before you delete them.
+3. Click **Move to Trash** (or press `d`). To look at them again first, click
+   **Move to…** (or press `m`) instead and choose a folder for them, for
+   example a new one called `Duplicates`.
 
 Good to know:
 
@@ -412,6 +419,8 @@ Good to know:
   starts over and reads everything anew.
 - Files that change after they were compared are left out once you reload the
   folder. Click **Find duplicates** to compare them again.
+- Right before a copy goes, it is compared byte by byte with the one that
+  stays. That takes a while for large files, about as long as finding them did.
 - If the copy that was to stay is deleted or changed by another program while
   the others are selected, the page does not move the last one. It says which
   files it has unselected, so that you can look again.
@@ -429,7 +438,7 @@ Press `?` on the page at any time to see these.
 | `r` | Rename |
 | `c` | Copy to another folder (every selected file, if there are any) |
 | `m` | Move to another folder (every selected file, if there are any) |
-| `d` | Move to the Trash |
+| `d` | Move to the Trash (every selected file, if there are any) |
 | `p` | Delete permanently (needs a typed confirmation) |
 | `x` | Select or unselect this file |
 | `a` | Select every file shown (among duplicates, the extra copies) |
@@ -466,7 +475,7 @@ These rules apply in both interfaces.
 | Rename, copy, move | Answer `y`. The default is **No** — Enter, any other answer, or closing the input all cancel. |
 | Create a folder to copy or move into | Answer `y`, after being shown every folder that would be created. In the browser, click **Create and copy** or **Create and move**. |
 | Copy or move several files (browser) | Click **Copy** or **Move** once for all of them, after being shown the list. New folders are asked about once. Files are never replaced this way. |
-| Move to the Trash | Answer `y`; the default is **No**. In the browser, click **Move to Trash**; pressing Enter alone cancels. |
+| Move to the Trash | Answer `y`; the default is **No**. In the browser, click **Move to Trash**, once for all selected files; pressing Enter alone cancels. |
 | Delete permanently | Type the whole word **`yes`**. Anything else cancels. |
 | Overwrite an existing file at the destination | Type **`yes`**, after being told which file would be replaced. |
 | Open a file whose extension doesn't match its content | Type **`yes`** (your system picks the app from the extension, so a disguised file could open in the wrong program). |
@@ -478,9 +487,13 @@ Other protections, always on:
   them out again there until it is emptied. On a Mac, "Put Back" may be missing
   for them; drag the file out of the Trash instead.
 - **Where there is no Trash, nothing is deleted.** Most network folders and some
-  USB sticks have none, and Windows has a limit on how big a file can be. The
+  USB sticks have none, and on Windows the Recycle Bin only holds so much. The
   file then stays where it is, and you're told why. You can still delete it for
   good by typing `yes`.
+- **A full Recycle Bin keeps what's in it** (Windows). Windows itself would
+  delete the oldest files in it to make room for new ones. The app looks first,
+  and leaves your file where it is if there's no room. It can only miss what
+  another program puts in there within the same few seconds.
 - **Only "Delete permanently" can't be undone.**
 - **No silent overwrites.** A rename never replaces another file; if the new
   name is taken, the rename is refused. Copying or moving onto an existing
@@ -594,6 +607,7 @@ ruby bin/file_organizer --read-only --gui /some/shared/folder
 | "Could not open the file (no system opener available)" | On Linux, install `xdg-utils`. Or use View (`v`) for text files, or the browser interface's preview. |
 | "Move failed: … copied to …, but the original could not be removed" | You moved the file to another disk, but it can't be deleted from its old folder, or the other disk reported a problem. Your original is still there; check the copy before deleting it yourself. |
 | "… cannot go to the Trash: …" | There is no Trash for that file; the message says why. The file is still in its place. Move it to another disk, or type `yes` to delete it for good. |
+| "… cannot go to the Recycle Bin: it is full, …" or "… too big …" | Empty the Recycle Bin, or right-click it on the desktop, choose **Properties**, and give it more room. Then try again. |
 | "Could not move … to the Recycle Bin: another program is using it" | Close the program that has the file open and try again. |
 | A file called `.file_organizer-….keep` turned up (Windows) | The program was interrupted while moving a file to the Recycle Bin. It is that file, kept safe. If the file isn't in its folder or in the Recycle Bin, rename this one back; otherwise you can delete it. |
 | A file is missing from the list (Windows) | If its name ends with a dot or a space, Windows can't tell it from a file without one, so the app leaves it alone. Rename it with the program that made it, for example in WSL. |

@@ -58,7 +58,7 @@ class TestTrashSystemProgram < Minitest::Test
       asking = Thread.new { slow.ask("") }
       asking.report_on_exception = false
       sleep 0.3
-      refute slow.ended?
+      assert slow.at_work?
       _, complaints = capture_io do
         interrupt.to_proc.call(asking)
         begin
@@ -68,7 +68,7 @@ class TestTrashSystemProgram < Minitest::Test
         end
       end
 
-      assert slow.ended?
+      refute slow.at_work?
       assert_empty complaints
       sleep 1
       refute_path_exists path("done")
@@ -87,22 +87,22 @@ class TestTrashSystemProgram < Minitest::Test
       asked = program.new(#{RbConfig.ruby.dump}, "-e", "sleep 6")
       Thread.new { asked.ask("") }
       sleep 0.5
-      at_exit { puts asked.ended? }
+      at_exit { puts asked.at_work? }
     RUBY
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     answer = IO.popen([RbConfig.ruby, "-e", code], &:read)
 
-    assert_equal "false\n", answer
+    assert_equal "true\n", answer
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5
   end
 
-  def test_a_program_has_ended_once_it_has_answered_or_could_not_be_started
+  def test_a_program_is_not_at_work_once_it_has_answered_or_could_not_be_started
     done = program("puts JSON.generate(ok: true)")
     done.ask("")
     missing = SystemProgram.new(path("missing"))
     assert_raises(FileOrganizer::Trash::Unavailable) { missing.ask("") }
 
-    assert done.ended?
-    assert missing.ended?
+    refute done.at_work?
+    refute missing.at_work?
   end
 end

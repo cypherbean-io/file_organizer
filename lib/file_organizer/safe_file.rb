@@ -20,6 +20,7 @@ module FileOrganizer
     NOFOLLOW = defined?(File::NOFOLLOW) ? File::NOFOLLOW : 0
     ACCESS_MODES = File::RDONLY | File::WRONLY | File::RDWR
     NONBLOCK = defined?(File::NONBLOCK) && (File::NONBLOCK & ACCESS_MODES).zero? ? File::NONBLOCK : 0
+    CHUNK_BYTES = 1 << 20
     FLAGS = File::RDONLY | NOFOLLOW | NONBLOCK | (defined?(File::BINARY) ? File::BINARY : 0)
 
     module_function
@@ -62,13 +63,29 @@ module FileOrganizer
     def sha256(path, stop: nil)
       digest = Digest::SHA256.new
       open(path) do |io|
-        while (chunk = io.read(1 << 20))
+        while (chunk = io.read(CHUNK_BYTES))
           return nil if stop&.call
 
           digest.update(chunk)
         end
       end
       digest.hexdigest
+    end
+
+    # Whether two files hold the same bytes, read the same way. Returns nil if
+    # +stop+ said to stop before that was certain.
+    def same_content?(path, other, stop: nil)
+      open(path) do |one|
+        open(other) do |two|
+          loop do
+            return nil if stop&.call
+
+            chunk = one.read(CHUNK_BYTES)
+            return false unless chunk == two.read(CHUNK_BYTES)
+            return true if chunk.nil?
+          end
+        end
+      end
     end
   end
 end
