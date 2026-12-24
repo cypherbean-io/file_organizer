@@ -51,51 +51,6 @@ class TestTrashStandby < Minitest::Test
     assert_equal 1, @made.size
   end
 
-  # As from several tabs.
-  def test_whoever_comes_meanwhile_waits_for_their_turn
-    standby = standby()
-    at_once = most = 0
-    Array.new(8) do
-      Thread.new do
-        5.times do
-          standby.lend do
-            most = [most, at_once += 1].max
-            sleep 0.005
-            at_once -= 1
-          end
-        end
-      end
-    end.each(&:join)
-
-    assert_equal 1, most
-    assert_equal 1, @made.size
-  end
-
-  def test_whoever_waits_for_their_turn_can_give_up
-    standby = standby()
-    lent = Queue.new
-    back = Queue.new
-    first = Thread.new { standby.lend { lent.push(1) && back.pop } }
-    lent.pop
-    second = Thread.new { FileOrganizer::Trash.undisturbed { standby.lend { flunk } } }
-    sleep 0.2
-
-    assert second.kill.join(2), "it goes on waiting"
-    back.push(1)
-    first.join
-    assert_equal 7, standby.lend { 7 }
-  end
-
-  def test_the_turn_passes_on_from_whoever_is_stopped
-    standby = standby()
-    lent = Queue.new
-    first = Thread.new { standby.lend { lent.push(1) && sleep } }
-    lent.pop
-    first.kill.join
-
-    assert_equal 7, Thread.new { standby.lend { 7 } }.join(2)&.value
-  end
-
   def test_one_that_is_not_waiting_is_not_kept
     standby = standby(stays: false)
     2.times { standby.lend { nil } }

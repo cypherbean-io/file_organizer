@@ -59,6 +59,15 @@ class TestTrash < Minitest::Test
     assert_equal "keep me\n", File.read(path("other.txt"))
   end
 
+  def test_a_file_stays_if_it_turns_out_that_it_should
+    file = write("notes.txt", "keep me\n")
+    assert_raises(ArgumentError) { Trash.put(file) { raise ArgumentError, "stays" } }
+    assert_equal "keep me\n", File.read(file)
+
+    Trash.put(file) { assert_path_exists file }
+    refute_path_exists file
+  end
+
   def test_a_file_that_is_not_there_is_an_error
     assert_raises(SystemCallError) { put(path("gone.txt")) }
   end

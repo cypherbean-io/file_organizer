@@ -158,11 +158,75 @@ class TestTrashWindows < Minitest::Test
       at_once -= 1
       { "unavailable" => "full" }
     end
-    asking(-> { Program.new(busy) }) do
-      files.map { |file| Thread.new { assert_raises(Unavailable) { Windows.put(file) } } }.each(&:join)
+    with_windows(busy) do
+      files.map { |file| Thread.new { assert_raises(Unavailable) { FileOrganizer::Trash.put(file) } } }.each(&:join)
     end
 
     assert_equal 1, most
+  end
+
+  def with_windows(windows, &block)
+    asking(-> { Program.new(windows) }) { FileOrganizer::Trash.stub(:system, Windows, &block) }
+  end
+
+  # Runs the block while the file waits for its turn, with the thread that
+  # moves it, and returns what Windows was asked about it.
+  def while_it_waits
+    write("first.txt")
+    first = Queue.new
+    go_on = Queue.new
+    asked = nil
+    windows = lambda do |question|
+      next (asked = question) && recycled unless question["path"].end_with?("first.txt")
+
+      first.push(1)
+      go_on.pop
+      { "unavailable" => "full" }
+    end
+    with_windows(windows) do
+      before = Thread.new { assert_raises(Unavailable) { FileOrganizer::Trash.put(path("first.txt")) } }
+      first.pop
+      moving = Thread.new { FileOrganizer::Trash.put(@file) }
+      sleep 0.3
+      yield moving
+      go_on.push(1)
+      [before, moving].each(&:join)
+    end
+    File.unlink(path("first.txt"))
+    asked
+  end
+
+  def test_a_file_that_is_stopped_while_it_waits_is_left_alone
+    asked = while_it_waits { |moving| assert moving.kill.join(2), "it goes on waiting" }
+
+    assert_nil asked
+    assert_untouched
+  end
+
+  def test_a_file_that_grows_while_it_waits_is_looked_at_anew
+    asked = while_it_waits { File.write(@file, "x" * 5000) }
+
+    assert_equal 5000, asked["size"]
+  end
+
+  def test_a_file_that_is_saved_anew_while_it_waits_goes_as_it_is_then
+    while_it_waits { File.rename(write("new.txt", "newer\n"), @file) }
+
+    assert_equal "newer\n", File.read(File.join(@bin, "$R1.txt"))
+    assert_equal ["bin"], Dir.children(@dir)
+  end
+
+  def test_the_turn_passes_on_from_whoever_is_stopped
+    started = Queue.new
+    waits = ->(_) { Thread.handle_interrupt(Object => :immediate) { started.push(1) && sleep } }
+    with_windows(waits) do
+      moving = Thread.new { FileOrganizer::Trash.put(@file) }
+      started.pop
+      moving.kill.join
+    end
+
+    assert_untouched
+    assert_equal "keep me\n", File.read(Thread.new { put(->(_) { recycled }) }.join(2).value)
   end
 
   # How much is in the Recycle Bin already is for Windows to say.

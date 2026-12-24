@@ -144,14 +144,15 @@ module FileOrganizer
 
     # --- trash and delete -----------------------------------------------------
 
-    # Never deletes anything: where there is no Trash the file stays.
-    def trash(path, dry_run: false)
+    # Never deletes anything: where there is no Trash the file stays. The block
+    # is called right before the file goes; if it raises, the file stays, too.
+    def trash(path, dry_run: false, &before)
       return mistakable(path) if mistakable?(path)
 
       name = File.basename(path)
       return preview(path, "move #{name} to the #{Trash.name}") if dry_run
 
-      Trash.put(path)
+      Trash.put(path, &before)
       success(nil, "Moved #{name} to the #{Trash.name}.")
     rescue Trash::Incomplete => e
       message = text("Moved ", name, " to the #{Trash.name}, but ", e.message, ".")

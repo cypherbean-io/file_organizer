@@ -1861,6 +1861,41 @@ class TestGuiAppTrash < Minitest::Test
     assert_equal ["b.txt"], Dir.children(@dir)
   end
 
+  # Another tab can be moving a file to the Trash at that moment. Holds up the
+  # one asked for here until the block is through.
+  def while_it_waits_for_its_turn
+    %w[a.txt b.txt].each do |name|
+      write(name, "same\n")
+      get("/api/hash?id=#{id(name)}")
+    end
+    stays = id("b.txt")
+    compared = Queue.new
+    compare = SafeFile.method(:same_content?)
+    result = nil
+    SafeFile.stub(:same_content?, ->(*files, **options) { compare.call(*files, **options).tap { compared << 1 } }) do
+      moving = nil
+      FileOrganizer::Trash.in_turn do
+        moving = Thread.new { result = trash_leaving([stays]) }
+        compared.pop
+        sleep 0.1
+        yield
+      end
+      moving.join
+    end
+    result["status"]
+  end
+
+  def test_an_extra_copy_stays_if_the_other_one_changes_while_it_waits_for_its_turn
+    changes = [-> { File.unlink(path("b.txt")) }, -> { write("b.txt", "changed\n") }, -> { write("a.txt", "changed\n") }]
+    changes.each do |change|
+      assert_equal "alone", while_it_waits_for_its_turn(&change)
+      assert_path_exists path("a.txt")
+    end
+
+    assert_equal "ok", while_it_waits_for_its_turn { nil }
+    assert_equal ["b.txt"], Dir.children(@dir)
+  end
+
   def test_two_copies_sent_to_the_trash_at_once_do_not_rely_on_each_other
     20.times do
       %w[a.txt b.txt].each do |name|

@@ -228,52 +228,6 @@ class TestRecycleBinLimits < Minitest::Test
     end_powershell
   end
 
-  # Temporary: what the note means that Windows takes.
-  def note
-    volume = `mountvol V: /L`[/\{[^}]+\}/]
-    `reg query "#{BINS}\\#{volume}"`[/NeedToPurge\s+REG_DWORD\s+0x(\d)/, 1] || "-"
-  end
-
-  def follow(label, sizes, unchecked: false)
-    script = write("script.ps1", File.read(Trash::Windows::SCRIPT).sub("$obstacle = Obstacle $question", unchecked ? "$obstacle = $null" : "$obstacle = Obstacle $question"))
-    with_constant(Trash::Windows, :SCRIPT, script) do
-      with_disk("ntfs") do
-        with_bin("MaxCapacity", 5, disk: "V:") do
-          notes = []
-          places = sizes.map.with_index do |size, i|
-            File.binwrite("V:/photos/#{i}.bin", "\0" * size)
-            try_to_put("V:/photos/#{i}.bin").tap { notes << note }
-          end
-          there = -> { places.map { |place| File.exist?(place) ? 1 : 0 }.join }
-          seen = ["#{there.call} note #{notes.join}"]
-          5.times do |round|
-            end_powershell if round.odd?
-            File.write("V:/photos/tiny.txt", "x")
-            try_to_put("V:/photos/tiny.txt")
-            before = note
-            sleep 2.5
-            seen << "#{there.call} note #{before}#{note}#{' (new PowerShell)' if round.odd?}"
-          end
-          puts "    #{name}: #{label}: #{seen.join(' | ')}"
-        end
-      end
-    end
-  end
-
-  MB = 1 << 20
-
-  def test_what_the_note_means
-    follow("2 of 5", [2 * MB])
-    follow("4 of 5", [2 * MB, 2 * MB])
-    follow("4.9 of 5", [2 * MB, 2 * MB, 9 * MB / 10])
-  end
-
-  def test_what_the_note_means_beyond
-    follow("8 of 5, unchecked", [2 * MB] * 4, unchecked: true)
-    follow("5.1 of 5, unchecked", [2 * MB, 2 * MB, 11 * MB / 10], unchecked: true)
-    follow("0.001 of 5", [1000])
-  end
-
   # Returns where the file is afterwards.
   def try_to_put(file)
     Trash.put(file)
@@ -282,13 +236,14 @@ class TestRecycleBinLimits < Minitest::Test
     file
   end
 
-  # Windows does not always make room at once, but then it takes a note.
+  # Windows does not always make room at once. It does so with the next file at
+  # the latest.
   def assert_all_there(places)
-    sleep 2
+    File.write("V:/photos/next.txt", "x")
+    refute_equal "V:/photos/next.txt", try_to_put("V:/photos/next.txt")
+    sleep 2.5
     puts "    #{name}: #{places.map { |place| [place, File.exist?(place)] }.inspect}"
     assert_equal [2 << 20] * places.size, places.map { |place| File.size?(place) }
-    volume = `mountvol V: /L`[/\{[^}]+\}/]
-    refute_match(/NeedToPurge\s+REG_DWORD\s+0x1/, `reg query "#{BINS}\\#{volume}"`)
   end
 
   # As on a computer whose administrator allows PowerShell only the harmless.

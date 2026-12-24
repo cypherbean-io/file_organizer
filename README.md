@@ -185,7 +185,9 @@ created/modified/accessed times, hidden/executable/symlink status.
   copy was not, the program looks for that other copy right before it moves the
   file, to a folder or to the Trash, and compares the two byte by byte: should
   the copy be gone, changed or on its way elsewhere itself by then, the file is
-  not moved and the batch ends. The page also unselects such files on every
+  not moved and the batch ends. If the file has to wait after that, because
+  another tab is moving one to the Trash, the size and the dates of both are
+  looked at once more when it is its turn. The page also unselects such files on every
   reload and every search, and says which. Selecting every copy by hand remains
   possible. What the page shows in between goes by the size and the dates of
   the files; a program that writes to a file without either changing goes
@@ -243,23 +245,24 @@ created/modified/accessed times, hidden/executable/symlink status.
   path so that nothing else of that name is run. The file's path is handed
   over on standard input, as data; the command is always the same.
 - **Windows is not trusted to recycle** — it deletes a file for good, without a
-  word, when the Recycle Bin cannot take it, and deletes the oldest ones in there
-  when it holds too much. So the program looks beforehand how much the Recycle
-  Bin of the disk holds and how much it may, as set by you or laid down by an
-  administrator. A file only goes if there is known to be room for it, and only
-  one at a time, whichever tab it comes from. What another program puts in there
-  within the same few seconds can go unnoticed; then Windows may still delete the
-  oldest ones. Windows is made to say, too, whether the file would be recycled,
-  and stopped if not. And since it says so of files that it then deletes, the
-  file has a second name in its folder (`.file_organizer-….keep`, a hard link)
-  until it has been seen in the Recycle Bin; if Windows deleted it, it gets its
-  old name back. (Some disks, such as exFAT ones, know no second names.) The
-  second name is only touched once PowerShell has reported to be done with this
-  very file. That holds when the program is stopped in the middle, too:
-  PowerShell is stopped first, and unless it is certain to have ended the second
-  name stays. Starting PowerShell takes far longer than moving a file, so it then
-  waits for more files. It is ended after half a minute without any, when the
-  settings of the Recycle Bin change, and when the program ends.
+  word, when the Recycle Bin cannot take it, and deletes the oldest ones in
+  there when it holds too much. So the program looks beforehand how much the
+  Recycle Bin of the disk holds and how much it may, as set by you or laid down
+  by an administrator. A file only goes if there is known to be room for it, and
+  only one at a time, whichever tab it comes from. What another program puts in
+  there within the same few seconds can go unnoticed; then Windows may still
+  delete the oldest ones. Windows is made to say, too, whether the file would be
+  recycled, and stopped if not. And since it says so of files that it then
+  deletes, the file has a second name in its folder (`.file_organizer-….keep`, a
+  hard link) until it has been seen in the Recycle Bin; if Windows deleted it,
+  it gets its old name back. (Some disks, such as exFAT ones, know no second
+  names. There, only the look beforehand protects the file.) The second name is
+  only touched once PowerShell has reported to be done with this very file. That
+  holds when the program is stopped in the middle, too: PowerShell is stopped
+  first, and unless it is certain to have ended the second name stays. Starting
+  PowerShell takes far longer than moving a file, so it then waits for more
+  files. It is ended after half a minute without any, when the settings of the
+  Recycle Bin change, and when the program ends.
 - **No file is mistaken for its neighbour** — Windows drops a dot or a space at
   the end of a name, so that whatever is asked for a file called `notes.txt.`
   would happen to `notes.txt`. Such a file is not listed there, and it is not
