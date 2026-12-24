@@ -491,8 +491,9 @@ Other protections, always on:
   file then stays where it is, and you're told why. You can still delete it for
   good by typing `yes`.
 - **A full Recycle Bin keeps what's in it** (Windows). Windows itself would
-  delete the oldest files in it to make room for new ones. The app doesn't let it
-  come to that.
+  delete the oldest files in it to make room for new ones. The app looks first,
+  and leaves your file where it is if there's no room. It can only miss what
+  another program puts in there within the same few seconds.
 - **Only "Delete permanently" can't be undone.**
 - **No silent overwrites.** A rename never replaces another file; if the new
   name is taken, the rename is refused. Copying or moving onto an existing

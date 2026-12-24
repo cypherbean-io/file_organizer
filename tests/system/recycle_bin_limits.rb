@@ -228,52 +228,6 @@ class TestRecycleBinLimits < Minitest::Test
     end_powershell
   end
 
-  # Temporary: what Windows does if it is not kept from it.
-  def unchecked(format = "ntfs", &block)
-    script = write("unchecked.ps1", File.read(Trash::Windows::SCRIPT).sub("$obstacle = Obstacle $question", "$obstacle = $null"))
-    with_constant(Trash::Windows, :SCRIPT, script) { with_disk(format, &block) }
-  ensure
-    end_powershell
-  end
-
-  def watch(label, files = big_ones, limit: 14)
-    end_powershell
-    places = files.map { |file| try_to_put(file) }
-    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    seen = [[0, places.size]]
-    while (time = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) < limit
-      there = places.count { |place| File.exist?(place) }
-      seen << [time.round(1), there] if there != seen.last.last
-      sleep 0.1
-    end
-    volume = `mountvol V: /L`[/\{[^}]+\}/]
-    puts "    #{name}: #{label}: #{seen.inspect} | #{`reg query "#{BINS}\\#{volume}" 2>&1`.split.drop(1).join(' ')}"
-    system("powershell.exe", "-NoProfile", "-Command", "Clear-RecycleBin -DriveLetter V -Force", out: File::NULL, err: File::NULL)
-  end
-
-  def test_what_windows_does
-    unchecked do
-      with_bin("MaxCapacity", 5, disk: "V:") { watch("set 5") }
-      with_policy("RecycleBinSize", 5) { watch("policy 5 for the user, nothing set before") }
-      with_bin("MaxCapacity", 50, disk: "V:") { with_policy("RecycleBinSize", 5) { watch("policy 5, set 50") } }
-    end
-  end
-
-  def test_what_windows_does_too
-    unchecked do
-      with_policy("RecycleBinSize", 5, key: POLICIES.sub("HKCU", "HKLM")) { watch("policy 5 for the computer") }
-      with_bin("MaxCapacity", 5, disk: "V:") { with_policy("RecycleBinSize", 50) { watch("policy 50, set 5") } }
-      watch("nothing set", big_ones(8))
-    end
-  end
-
-  def test_what_windows_counts
-    unchecked("ntfs unit=64k") do
-      files = Array.new(120) { |i| "V:/photos/#{i}.txt".tap { |file| File.write(file, "x" * 2000) } }
-      with_bin("MaxCapacity", 5, disk: "V:") { watch("120 files of 2000 bytes in clusters of 64 kB, set 5", files) }
-    end
-  end
-
   # Returns where the file is afterwards.
   def try_to_put(file)
     Trash.put(file)
@@ -282,10 +236,13 @@ class TestRecycleBinLimits < Minitest::Test
     file
   end
 
+  # Windows does not always make room at once, but then it takes a note.
   def assert_all_there(places)
     sleep 2
     puts "    #{name}: #{places.map { |place| [place, File.exist?(place)] }.inspect}"
     assert_equal [2 << 20] * places.size, places.map { |place| File.size?(place) }
+    volume = `mountvol V: /L`[/\{[^}]+\}/]
+    refute_match(/NeedToPurge\s+REG_DWORD\s+0x1/, `reg query "#{BINS}\\#{volume}"`)
   end
 
   # As on a computer whose administrator allows PowerShell only the harmless.
